@@ -1,4 +1,4 @@
-name: Auto Build Vega SimpleQwerty APK
+name: Auto Build Vega SimpleQwerty Pro APK
 
 on:
   push:
@@ -16,7 +16,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Auto-Generate Entire Android Project
+      - name: Generate Pro Keyboard Android Project
         shell: python
         run: |
           import pathlib
@@ -46,7 +46,7 @@ jobs:
           include ':app'
           """)
 
-          # 2. build.gradle (root)
+          # 2. root build.gradle
           write_file("build.gradle", r"""
           plugins {
               id 'com.android.application' version '8.5.2' apply false
@@ -69,8 +69,8 @@ jobs:
                   applicationId "com.vega.simpleqwerty"
                   minSdk 24
                   targetSdk 34
-                  versionCode 2
-                  versionName "2.0.0"
+                  versionCode 3
+                  versionName "3.0.0-PRO"
               }
 
               buildTypes {
@@ -102,7 +102,7 @@ jobs:
 
               <application
                   android:allowBackup="true"
-                  android:label="베가 심플쿼티"
+                  android:label="베가 심플쿼티 Pro"
                   android:supportsRtl="true"
                   android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
@@ -119,7 +119,7 @@ jobs:
                   <service
                       android:name=".SimpleQwertyService"
                       android:exported="true"
-                      android:label="베가 심플쿼티"
+                      android:label="베가 심플쿼티 Pro"
                       android:permission="android.permission.BIND_INPUT_METHOD">
                       <intent-filter>
                           <action android:name="android.view.InputMethod" />
@@ -141,7 +141,7 @@ jobs:
               <subtype
                   android:imeSubtypeLocale="ko_KR"
                   android:imeSubtypeMode="keyboard"
-                  android:label="한국어 (베가 심플쿼티)" />
+                  android:label="한국어 (베가 심플쿼티 Pro)" />
               <subtype
                   android:imeSubtypeLocale="en_US"
                   android:imeSubtypeMode="keyboard"
@@ -149,12 +149,351 @@ jobs:
           </input-method>
           """)
 
-          # 6. IosSoundEngine.kt (애플 키보드 타건음 실시간 합성 엔진)
-          write_file("app/src/main/java/com/vega/simpleqwerty/IosSoundEngine.kt", r"""
+          # 6. KeyboardPrefs.kt (전체 설정, 테마 6종, 사운드팩 5종, 상용구, 클립보드 통합 관리)
+          write_file("app/src/main/java/com/vega/simpleqwerty/KeyboardPrefs.kt", r"""
+          package com.vega.simpleqwerty
+
+          import android.content.Context
+          import org.json.JSONArray
+          import org.json.JSONObject
+
+          data class ThemeSpec(
+              val id: Int,
+              val name: String,
+              val isLight: Boolean,
+              val boardBgHex: String,
+              val consonantKeyHex: String,
+              val vowelKeyHex: String,
+              val funcKeyHex: String,
+              val numKeyHex: String,
+              val accentKeyHex: String,
+              val pressedKeyHex: String,
+              val textPrimaryHex: String,
+              val textSubHex: String,
+              val borderHex: String,
+              val toolbarBgHex: String
+          )
+
+          data class PhraseItem(
+              val id: Long,
+              val shortcut: String,
+              val content: String
+          )
+
+          data class ClipItem(
+              val text: String,
+              val pinned: Boolean,
+              val timeMs: Long
+          )
+
+          class KeyboardPrefs(context: Context) {
+              private val prefs = context.getSharedPreferences("vega_pro_prefs", Context.MODE_PRIVATE)
+
+              companion object {
+                  val THEMES = listOf(
+                      ThemeSpec(
+                          id = 0, name = "다크 그레이 프로", isLight = false,
+                          boardBgHex = "#1A1B1E", consonantKeyHex = "#2B2D31", vowelKeyHex = "#323846",
+                          funcKeyHex = "#222428", numKeyHex = "#232529", accentKeyHex = "#4752C4",
+                          pressedKeyHex = "#505562", textPrimaryHex = "#F2F3F5", textSubHex = "#949BA4",
+                          borderHex = "#383A40", toolbarBgHex = "#232529"
+                      ),
+                      ThemeSpec(
+                          id = 1, name = "갤럭시 라이트", isLight = true,
+                          boardBgHex = "#E5E7EB", consonantKeyHex = "#FFFFFF", vowelKeyHex = "#EEF2FF",
+                          funcKeyHex = "#D1D5DB", numKeyHex = "#F3F4F6", accentKeyHex = "#2563EB",
+                          pressedKeyHex = "#CBD5E1", textPrimaryHex = "#111827", textSubHex = "#6B7280",
+                          borderHex = "#CBD5E1", toolbarBgHex = "#D8DCE3"
+                      ),
+                      ThemeSpec(
+                          id = 2, name = "애플 iOS 라이트", isLight = true,
+                          boardBgHex = "#D1D5DB", consonantKeyHex = "#FFFFFF", vowelKeyHex = "#F0F4FA",
+                          funcKeyHex = "#ADB5BD", numKeyHex = "#F8F9FA", accentKeyHex = "#007AFF",
+                          pressedKeyHex = "#B8C0C8", textPrimaryHex = "#000000", textSubHex = "#6C757D",
+                          borderHex = "#B0B7BF", toolbarBgHex = "#C5CAD1"
+                      ),
+                      ThemeSpec(
+                          id = 3, name = "애플 iOS 다크", isLight = false,
+                          boardBgHex = "#1C1C1E", consonantKeyHex = "#3A3A3C", vowelKeyHex = "#3E4452",
+                          funcKeyHex = "#2C2C2E", numKeyHex = "#2C2C2E", accentKeyHex = "#0A84FF",
+                          pressedKeyHex = "#545458", textPrimaryHex = "#FFFFFF", textSubHex = "#98989F",
+                          borderHex = "#48484A", toolbarBgHex = "#262629"
+                      ),
+                      ThemeSpec(
+                          id = 4, name = "아몰레드 순정 블랙", isLight = false,
+                          boardBgHex = "#000000", consonantKeyHex = "#161618", vowelKeyHex = "#1E222B",
+                          funcKeyHex = "#0E0E10", numKeyHex = "#121214", accentKeyHex = "#3B82F6",
+                          pressedKeyHex = "#32343A", textPrimaryHex = "#FFFFFF", textSubHex = "#808690",
+                          borderHex = "#27272A", toolbarBgHex = "#101012"
+                      ),
+                      ThemeSpec(
+                          id = 5, name = "사쿠라 파스텔", isLight = true,
+                          boardBgHex = "#F9EBF0", consonantKeyHex = "#FFFFFF", vowelKeyHex = "#FCE4EC",
+                          funcKeyHex = "#F3D6E0", numKeyHex = "#FDF6F8", accentKeyHex = "#E11D48",
+                          pressedKeyHex = "#F4C2D2", textPrimaryHex = "#3F1D28", textSubHex = "#9D6B7C",
+                          borderHex = "#F0C8D6", toolbarBgHex = "#F5DCE5"
+                      )
+                  )
+
+                  val SOUND_NAMES = listOf(
+                      "애플 iOS 우드 타건음",
+                      "기계식 도각 흑축",
+                      "기계식 경쾌 청축",
+                      "갤럭시 소프트 물방울",
+                      "레트로 타자기",
+                      "타건음 끔 (무음)"
+                  )
+              }
+
+              // 1. 자판 배열 및 오토마타 설정
+              // 0: 베가 7열 심플쿼티, 1: 8열 단모음, 2: 10열 표준 두벌식
+              var hangulLayout: Int
+                  get() = prefs.getInt("hangul_layout", 0)
+                  set(v) = prefs.edit().putInt("hangul_layout", v).apply()
+
+              // 자음충돌(학교->하꾜) 방지 모드 -> 0: 끄기, 1: 스마트 방지(추천), 2: 강력 방지(초성만 더블탭 허용)
+              var antiCollisionMode: Int
+                  get() = prefs.getInt("anti_collision_mode", 1)
+                  set(v) = prefs.edit().putInt("anti_collision_mode", v).apply()
+
+              var doubleTapMs: Int
+                  get() = prefs.getInt("double_tap_ms", 340)
+                  set(v) = prefs.edit().putInt("double_tap_ms", v.coerceIn(180, 550)).apply()
+
+              var swipeDownTwin: Boolean
+                  get() = prefs.getBoolean("swipe_down_twin", true)
+                  set(v) = prefs.edit().putBoolean("swipe_down_twin", v).apply()
+
+              // 길게 누르기 모드 -> 0: 보조기호 입력(!@#), 1: 쌍자음·복합모음 입력, 2: 끄기
+              var longPressMode: Int
+                  get() = prefs.getInt("long_press_mode", 0)
+                  set(v) = prefs.edit().putInt("long_press_mode", v).apply()
+
+              var jasoBackspace: Boolean
+                  get() = prefs.getBoolean("jaso_backspace", true)
+                  set(v) = prefs.edit().putBoolean("jaso_backspace", v).apply()
+
+              // 2. 테마 및 디자인 설정
+              var themeId: Int
+                  get() = prefs.getInt("theme_id", 0)
+                  set(v) = prefs.edit().putInt("theme_id", v.coerceIn(0, THEMES.lastIndex)).apply()
+
+              fun currentTheme(): ThemeSpec = THEMES.getOrElse(themeId) { THEMES[0] }
+
+              var showNumberRow: Boolean
+                  get() = prefs.getBoolean("show_number_row", true)
+                  set(v) = prefs.edit().putBoolean("show_number_row", v).apply()
+
+              var showToolbar: Boolean
+                  get() = prefs.getBoolean("show_toolbar", true)
+                  set(v) = prefs.edit().putBoolean("show_toolbar", v).apply()
+
+              var showKeyPreview: Boolean
+                  get() = prefs.getBoolean("show_key_preview", true)
+                  set(v) = prefs.edit().putBoolean("show_key_preview", v).apply()
+
+              var showKeyBorder: Boolean
+                  get() = prefs.getBoolean("show_key_border", true)
+                  set(v) = prefs.edit().putBoolean("show_key_border", v).apply()
+
+              var showSubLabel: Boolean
+                  get() = prefs.getBoolean("show_sub_label", true)
+                  set(v) = prefs.edit().putBoolean("show_sub_label", v).apply()
+
+              var showHangulOnEnglish: Boolean
+                  get() = prefs.getBoolean("show_hangul_on_eng", true)
+                  set(v) = prefs.edit().putBoolean("show_hangul_on_eng", v).apply()
+
+              var keyHeightDp: Int
+                  get() = prefs.getInt("key_height_dp", 54)
+                  set(v) = prefs.edit().putInt("key_height_dp", v.coerceIn(44, 68)).apply()
+
+              var fontScalePercent: Int
+                  get() = prefs.getInt("font_scale_percent", 100)
+                  set(v) = prefs.edit().putInt("font_scale_percent", v.coerceIn(85, 125)).apply()
+
+              var bottomMarginDp: Int
+                  get() = prefs.getInt("bottom_margin_dp", 8)
+                  set(v) = prefs.edit().putInt("bottom_margin_dp", v.coerceIn(0, 36)).apply()
+
+              // 0: 전체화면, 1: 왼쪽 한손모드, 2: 오른쪽 한손모드
+              var oneHandMode: Int
+                  get() = prefs.getInt("one_hand_mode", 0)
+                  set(v) = prefs.edit().putInt("one_hand_mode", v.coerceIn(0, 2)).apply()
+
+              // 3. 사운드 및 진동 설정
+              // 0~4: 사운드팩, 5: 무음
+              var soundPack: Int
+                  get() = prefs.getInt("sound_pack", 0)
+                  set(v) = prefs.edit().putInt("sound_pack", v.coerceIn(0, 5)).apply()
+
+              var soundVolumePercent: Int
+                  get() = prefs.getInt("sound_volume_pct", 85)
+                  set(v) = prefs.edit().putInt("sound_volume_pct", v.coerceIn(10, 100)).apply()
+
+              var respectSilentMode: Boolean
+                  get() = prefs.getBoolean("respect_silent_mode", true)
+                  set(v) = prefs.edit().putBoolean("respect_silent_mode", v).apply()
+
+              // 0: 갤럭시 기본 시스템 진동, 1: 커스텀 진동 세기, 2: 진동 끔
+              var vibMode: Int
+                  get() = prefs.getInt("vib_mode", 0)
+                  set(v) = prefs.edit().putInt("vib_mode", v.coerceIn(0, 2)).apply()
+
+              var customVibMs: Int
+                  get() = prefs.getInt("custom_vib_ms", 14)
+                  set(v) = prefs.edit().putInt("custom_vib_ms", v.coerceIn(1, 45)).apply()
+
+              // 4. 스마트 편의 및 호환성
+              var spaceCursorMove: Boolean
+                  get() = prefs.getBoolean("space_cursor_move", true)
+                  set(v) = prefs.edit().putBoolean("space_cursor_move", v).apply()
+
+              var doubleSpacePeriod: Boolean
+                  get() = prefs.getBoolean("double_space_period", false)
+                  set(v) = prefs.edit().putBoolean("double_space_period", v).apply()
+
+              var autoEnglishPassword: Boolean
+                  get() = prefs.getBoolean("auto_eng_password", true)
+                  set(v) = prefs.edit().putBoolean("auto_eng_password", v).apply()
+
+              var autoNumberPad: Boolean
+                  get() = prefs.getBoolean("auto_number_pad", true)
+                  set(v) = prefs.edit().putBoolean("auto_number_pad", v).apply()
+
+              var expandShortcuts: Boolean
+                  get() = prefs.getBoolean("expand_shortcuts", true)
+                  set(v) = prefs.edit().putBoolean("expand_shortcuts", v).apply()
+
+              var smsOtpAutoDetect: Boolean
+                  get() = prefs.getBoolean("sms_otp_auto", true)
+                  set(v) = prefs.edit().putBoolean("sms_otp_auto", v).apply()
+
+              // 5. 상용구(자주 쓰는 문구 & 단축어) 저장소
+              fun getPhrases(): List<PhraseItem> {
+                  val raw = prefs.getString("phrases_json", null)
+                  if (raw == null) {
+                      val defaults = listOf(
+                          PhraseItem(1L, "ㄱㅅ", "감사합니다. 좋은 하루 보내세요!"),
+                          PhraseItem(2L, "확인", "확인 후 빠르게 연락드리겠습니다."),
+                          PhraseItem(3L, "@주소", "자주 쓰는 집/회사 주소를 설정창에서 수정해 보세요."),
+                          PhraseItem(4L, "@계좌", "은행명 000-0000-0000-00 (예금주)")
+                      )
+                      savePhrases(defaults)
+                      return defaults
+                  }
+                  val list = mutableListOf<PhraseItem>()
+                  try {
+                      val arr = JSONArray(raw)
+                      for (i in 0 until arr.length()) {
+                          val obj = arr.getJSONObject(i)
+                          list.add(
+                              PhraseItem(
+                                  id = obj.optLong("id", System.currentTimeMillis() + i),
+                                  shortcut = obj.optString("shortcut", ""),
+                                  content = obj.optString("content", "")
+                              )
+                          )
+                      }
+                  } catch (_: Exception) {
+                  }
+                  return list
+              }
+
+              fun savePhrases(items: List<PhraseItem>) {
+                  val arr = JSONArray()
+                  for (item in items) {
+                      val obj = JSONObject()
+                      obj.put("id", item.id)
+                      obj.put("shortcut", item.shortcut.trim())
+                      obj.put("content", item.content)
+                      arr.put(obj)
+                  }
+                  prefs.edit().putString("phrases_json", arr.toString()).apply()
+              }
+
+              // 6. 클립보드 히스토리 저장소 (최대 20개 + 핀 고정)
+              fun getClips(): List<ClipItem> {
+                  val raw = prefs.getString("clips_json", null) ?: return emptyList()
+                  val list = mutableListOf<ClipItem>()
+                  try {
+                      val arr = JSONArray(raw)
+                      for (i in 0 until arr.length()) {
+                          val obj = arr.getJSONObject(i)
+                          val text = obj.optString("text", "")
+                          if (text.isNotEmpty()) {
+                              list.add(
+                                  ClipItem(
+                                      text = text,
+                                      pinned = obj.optBoolean("pinned", false),
+                                      timeMs = obj.optLong("timeMs", 0L)
+                                  )
+                              )
+                          }
+                      }
+                  } catch (_: Exception) {
+                  }
+                  return list
+              }
+
+              fun addClip(newText: String) {
+                  val trimmed = newText.trim()
+                  if (trimmed.isEmpty() || trimmed.length > 1500) return
+                  val current = getClips().toMutableList()
+                  val existingIdx = current.indexOfFirst { it.text == trimmed }
+                  val wasPinned = if (existingIdx >= 0) current[existingIdx].pinned else false
+                  if (existingIdx >= 0) current.removeAt(existingIdx)
+                  current.add(0, ClipItem(trimmed, wasPinned, System.currentTimeMillis()))
+
+                  val pinnedList = current.filter { it.pinned }
+                  val unpinnedList = current.filter { !it.pinned }.take((20 - pinnedList.size).coerceAtLeast(5))
+                  saveClips(pinnedList + unpinnedList)
+              }
+
+              fun togglePinClip(targetText: String) {
+                  val updated = getClips().map {
+                      if (it.text == targetText) it.copy(pinned = !it.pinned) else it
+                  }.sortedByDescending { if (it.pinned) Long.MAX_VALUE else it.timeMs }
+                  saveClips(updated)
+              }
+
+              fun deleteClip(targetText: String) {
+                  saveClips(getClips().filterNot { it.text == targetText })
+              }
+
+              fun clearUnpinnedClips() {
+                  saveClips(getClips().filter { it.pinned })
+              }
+
+              private fun saveClips(items: List<ClipItem>) {
+                  val arr = JSONArray()
+                  for (item in items) {
+                      val obj = JSONObject()
+                      obj.put("text", item.text)
+                      obj.put("pinned", item.pinned)
+                      obj.put("timeMs", item.timeMs)
+                      arr.put(obj)
+                  }
+                  prefs.edit().putString("clips_json", arr.toString()).apply()
+              }
+
+              fun resetSettingsOnly() {
+                  val savedPhrases = getPhrases()
+                  val savedClips = getClips()
+                  prefs.edit().clear().apply()
+                  savePhrases(savedPhrases)
+                  saveClips(savedClips)
+              }
+          }
+          """)
+
+          # 7. SoundEngine.kt (5종 프리미엄 타건음 신디사이저 + 매너모드 자동 감지)
+          write_file("app/src/main/java/com/vega/simpleqwerty/SoundEngine.kt", r"""
           package com.vega.simpleqwerty
 
           import android.content.Context
           import android.media.AudioAttributes
+          import android.media.AudioManager
           import android.media.SoundPool
           import java.io.File
           import java.io.FileOutputStream
@@ -165,11 +504,12 @@ jobs:
           import kotlin.math.sin
           import kotlin.random.Random
 
-          class IosSoundEngine(context: Context) {
+          class SoundEngine(private val context: Context) {
 
               private val soundPool: SoundPool
-              private var tapSoundId: Int = 0
-              private var modSoundId: Int = 0
+              private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+              // [packIdx][0=일반키, 1=기능키, 2=백스페이스]
+              private val soundIds = Array(5) { IntArray(3) }
 
               init {
                   val attrs = AudioAttributes.Builder()
@@ -178,62 +518,122 @@ jobs:
                       .build()
 
                   soundPool = SoundPool.Builder()
-                      .setMaxStreams(6)
+                      .setMaxStreams(8)
                       .setAudioAttributes(attrs)
                       .build()
 
-                  val tapFile = File(context.cacheDir, "ios_key_tap.wav")
-                  val modFile = File(context.cacheDir, "ios_key_mod.wav")
-
-                  writeWavFile(tapFile, generateIosClickSamples(isModifier = false))
-                  writeWavFile(modFile, generateIosClickSamples(isModifier = true))
-
-                  tapSoundId = soundPool.load(tapFile.absolutePath, 1)
-                  modSoundId = soundPool.load(modFile.absolutePath, 1)
+                  try {
+                      for (pack in 0..4) {
+                          for (kind in 0..2) {
+                              val file = File(context.cacheDir, "vega_snd_v3_${pack}_${kind}.wav")
+                              if (!file.exists() || file.length() < 100L) {
+                                  writeWavFile(file, synthesizeSound(pack, kind))
+                              }
+                              soundIds[pack][kind] = soundPool.load(file.absolutePath, 1)
+                          }
+                      }
+                  } catch (_: Exception) {
+                  }
               }
 
-              fun playKeyClick(isModifier: Boolean, volumeLevel: Float) {
-                  if (volumeLevel <= 0f) return
-                  val id = if (isModifier) modSoundId else tapSoundId
+              fun play(packIdx: Int, kind: Int, volumePercent: Int, respectSilentMode: Boolean) {
+                  if (packIdx !in 0..4 || volumePercent <= 0) return
+                  if (respectSilentMode) {
+                      val ringer = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+                      if (ringer != AudioManager.RINGER_MODE_NORMAL) return
+                  }
+                  val id = soundIds[packIdx][kind.coerceIn(0, 2)]
                   if (id != 0) {
-                      soundPool.play(id, volumeLevel, volumeLevel, 1, 0, 1.0f)
+                      val vol = (volumePercent / 100f).coerceIn(0.05f, 1.0f)
+                      soundPool.play(id, vol, vol, 1, 0, 1.0f)
                   }
               }
 
               fun release() {
-                  soundPool.release()
+                  try {
+                      soundPool.release()
+                  } catch (_: Exception) {
+                  }
               }
 
-              // iOS 특유의 경쾌하고 단단한 우드블록 타건음('톡/촥') 파형 합성
-              private fun generateIosClickSamples(isModifier: Boolean): ShortArray {
+              // kind -> 0: 일반 문자키, 1: 스페이스/기능키, 2: 백스페이스
+              private fun synthesizeSound(pack: Int, kind: Int): ShortArray {
                   val sampleRate = 44100
-                  val durationSec = 0.024
+                  val durationSec = when (pack) {
+                      1 -> 0.032 // 기계식 흑축(도각)
+                      4 -> 0.036 // 타자기
+                      else -> 0.025
+                  }
                   val numSamples = (sampleRate * durationSec).toInt()
                   val samples = ShortArray(numSamples)
-                  val rng = Random(42)
+                  val rng = Random(100 + pack * 10 + kind)
 
-                  val startFreq = if (isModifier) 920.0 else 1320.0
-                  val endFreq = if (isModifier) 210.0 else 330.0
-                  val decayRate = if (isModifier) 215.0 else 255.0
-
-                  var phase = 0.0
+                  var phase1 = 0.0
                   var phase2 = 0.0
 
                   for (i in 0 until numSamples) {
                       val t = i.toDouble() / sampleRate
-                      val progress = (t / 0.010).coerceAtMost(1.0)
-                      val freq = startFreq - (startFreq - endFreq) * progress
-
-                      phase += 2.0 * PI * freq / sampleRate
-                      phase2 += 2.0 * PI * (freq * 2.15) / sampleRate
-
-                      val env = exp(-t * decayRate)
-                      val transientEnv = exp(-t * 950.0)
-                      val noise = (rng.nextDouble() * 2.0 - 1.0) * transientEnv * 0.42
-
-                      val body = (sin(phase) * 0.78 + sin(phase2) * 0.25) * env
-                      val raw = (body + noise).coerceIn(-1.0, 1.0)
-                      samples[i] = (raw * 31000).toInt().toShort()
+                      val raw: Double = when (pack) {
+                          0 -> {
+                              // 0: 애플 iOS 클래식 우드 타건음 (단단하고 맑은 '톡/촥')
+                              val fStart = when (kind) { 0 -> 1350.0; 1 -> 940.0; else -> 780.0 }
+                              val fEnd = when (kind) { 0 -> 340.0; 1 -> 220.0; else -> 195.0 }
+                              val p = (t / 0.009).coerceAtMost(1.0)
+                              val freq = fStart - (fStart - fEnd) * p
+                              phase1 += 2.0 * PI * freq / sampleRate
+                              phase2 += 2.0 * PI * (freq * 2.18) / sampleRate
+                              val env = exp(-t * 245.0)
+                              val click = (rng.nextDouble() * 2.0 - 1.0) * exp(-t * 980.0) * 0.44
+                              (sin(phase1) * 0.78 + sin(phase2) * 0.24) * env + click
+                          }
+                          1 -> {
+                              // 1: 기계식 도각 흑축/적축 (묵직하고 정갈한 커스텀 윤활 스위치 '도각')
+                              val fStart = when (kind) { 0 -> 580.0; 1 -> 420.0; else -> 480.0 }
+                              val fEnd = when (kind) { 0 -> 165.0; 1 -> 125.0; else -> 140.0 }
+                              val p = (t / 0.012).coerceAtMost(1.0)
+                              val freq = fStart - (fStart - fEnd) * p
+                              phase1 += 2.0 * PI * freq / sampleRate
+                              phase2 += 2.0 * PI * (freq * 1.65) / sampleRate
+                              val env = exp(-t * 175.0)
+                              val thock = (rng.nextDouble() * 2.0 - 1.0) * exp(-t * 520.0) * 0.28
+                              (sin(phase1) * 0.85 + sin(phase2) * 0.30) * env + thock
+                          }
+                          2 -> {
+                              // 2: 기계식 경쾌 청축 (또렷한 스냅 클릭 사운드)
+                              val fStart = when (kind) { 0 -> 2250.0; 1 -> 1650.0; else -> 1850.0 }
+                              val fEnd = when (kind) { 0 -> 540.0; 1 -> 380.0; else -> 420.0 }
+                              val p = (t / 0.006).coerceAtMost(1.0)
+                              val freq = fStart - (fStart - fEnd) * p
+                              phase1 += 2.0 * PI * freq / sampleRate
+                              phase2 += 2.0 * PI * (freq * 2.7) / sampleRate
+                              val env = exp(-t * 290.0)
+                              val snap = (rng.nextDouble() * 2.0 - 1.0) * exp(-t * 1200.0) * 0.55
+                              (sin(phase1) * 0.65 + sin(phase2) * 0.32) * env + snap
+                          }
+                          3 -> {
+                              // 3: 갤럭시 소프트 물방울 탭 (부드럽고 정숙한 원형 톤)
+                              val fStart = when (kind) { 0 -> 680.0; 1 -> 520.0; else -> 460.0 }
+                              val fEnd = when (kind) { 0 -> 960.0; 1 -> 640.0; else -> 360.0 }
+                              val p = (t / 0.014).coerceAtMost(1.0)
+                              val freq = fStart + (fEnd - fStart) * p
+                              phase1 += 2.0 * PI * freq / sampleRate
+                              val env = exp(-t * 230.0)
+                              sin(phase1) * 0.72 * env
+                          }
+                          else -> {
+                              // 4: 레트로 타자기 (금속 해머 타격감)
+                              val fStart = when (kind) { 0 -> 1750.0; 1 -> 1150.0; else -> 1350.0 }
+                              val fEnd = 290.0
+                              val p = (t / 0.008).coerceAtMost(1.0)
+                              val freq = fStart - (fStart - fEnd) * p
+                              phase1 += 2.0 * PI * freq / sampleRate
+                              phase2 += 2.0 * PI * (freq * 3.1) / sampleRate
+                              val env = exp(-t * 190.0)
+                              val strike = (rng.nextDouble() * 2.0 - 1.0) * exp(-t * 680.0) * 0.65
+                              (sin(phase1) * 0.55 + sin(phase2) * 0.30) * env + strike
+                          }
+                      }
+                      samples[i] = (raw.coerceIn(-1.0, 1.0) * 30000.0).toInt().toShort()
                   }
                   return samples
               }
@@ -250,35 +650,32 @@ jobs:
                   buffer.put("WAVE".toByteArray())
                   buffer.put("fmt ".toByteArray())
                   buffer.putInt(16)
-                  buffer.putShort(1) // PCM
-                  buffer.putShort(1) // Mono
+                  buffer.putShort(1)
+                  buffer.putShort(1)
                   buffer.putInt(sampleRate)
                   buffer.putInt(byteRate)
-                  buffer.putShort(2) // BlockAlign
-                  buffer.putShort(16) // BitsPerSample
+                  buffer.putShort(2)
+                  buffer.putShort(16)
                   buffer.put("data".toByteArray())
                   buffer.putInt(byteDataSize)
 
                   for (s in samples) {
                       buffer.putShort(s)
                   }
-
                   FileOutputStream(file).use { it.write(buffer.array()) }
               }
           }
           """)
 
-          # 7. HangulAutomata.kt (베가 심플쿼티 오토마타 + 전 영역 호환 처리)
+          # 8. HangulAutomata.kt (베가 심플쿼티 + 단모음 + 두벌식 + 자음충돌 방지 + 스와이프/자소분해)
           write_file("app/src/main/java/com/vega/simpleqwerty/HangulAutomata.kt", r"""
           package com.vega.simpleqwerty
 
           import android.view.inputmethod.InputConnection
 
-          class HangulAutomata {
+          class HangulAutomata(private val onInternalEdit: () -> Unit) {
 
               companion object {
-                  private const val DOUBLE_TAP_MS = 350L
-
                   private val CHO = charArrayOf(
                       'ㄱ', 'ㄲ', 'ㄴ', 'ㄷ', 'ㄸ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅃ',
                       'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅉ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'
@@ -293,6 +690,11 @@ jobs:
                       'ㅆ', 'ㅇ', 'ㅈ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'
                   )
               }
+
+              var doubleTapThresholdMs: Long = 340L
+              var antiCollisionMode: Int = 1 // 0: 끄기, 1: 스마트 방지, 2: 강력 방지
+              var enableDoubleTap: Boolean = true // 표준 10열 두벌식에서는 false로 동작
+              var jasoBackspace: Boolean = true
 
               private var cho = -1
               private var jung = -1
@@ -312,34 +714,45 @@ jobs:
               fun isComposing(): Boolean = cho != -1 || jung != -1
 
               fun finishComposing(ic: InputConnection?) {
-                  if (isComposing()) {
-                      ic?.finishComposingText()
+                  if (isComposing() && ic != null) {
+                      onInternalEdit()
+                      ic.finishComposingText()
                   }
                   reset()
               }
 
-              fun inputHangul(c: Char, ic: InputConnection?) {
+              fun inputHangul(c: Char, ic: InputConnection?, forceDirectChar: Boolean = false) {
                   if (ic == null) return
                   val now = System.currentTimeMillis()
-                  val isDoubleTap = (c == lastKey) && (now - lastTime <= DOUBLE_TAP_MS)
+                  val elapsed = now - lastTime
+                  val isDoubleTap = !forceDirectChar && enableDoubleTap && (c == lastKey) && (elapsed <= doubleTapThresholdMs)
 
                   if (isConsonant(c)) {
-                      handleConsonant(c, isDoubleTap, ic)
+                      handleConsonant(c, isDoubleTap, elapsed, ic)
                   } else if (isVowel(c)) {
                       handleVowel(c, isDoubleTap, ic)
+                  } else {
+                      finishComposing(ic)
+                      onInternalEdit()
+                      ic.commitText(c.toString(), 1)
                   }
 
-                  lastKey = c
+                  lastKey = if (forceDirectChar) '\u0000' else c
                   lastTime = now
               }
 
-              private fun handleConsonant(c: Char, isDoubleTap: Boolean, ic: InputConnection) {
+              private fun handleConsonant(c: Char, isDoubleTap: Boolean, elapsed: Long, ic: InputConnection) {
+                  val choIdx = CHO.indexOf(c)
+                  if (choIdx < 0) return
+
+                  // 1. 아무것도 조합 중이지 않을 때 -> 초성 진입
                   if (cho == -1 && jung == -1) {
-                      cho = CHO.indexOf(c)
+                      cho = choIdx
                       updateComposing(ic)
                       return
                   }
 
+                  // 2. 초성만 있는 상태
                   if (cho != -1 && jung == -1) {
                       if (isDoubleTap) {
                           val twin = toTwinConsonant(CHO[cho])
@@ -349,31 +762,34 @@ jobs:
                               return
                           }
                       }
-                      ic.commitText(getCurrentString(), 1)
-                      cho = CHO.indexOf(c)
+                      commitCurrent(ic)
+                      cho = choIdx
                       jung = -1
                       jong = 0
                       updateComposing(ic)
                       return
                   }
 
+                  // 3. 모음만 단독 입력된 상태
                   if (cho == -1 && jung != -1) {
-                      ic.commitText(getCurrentString(), 1)
-                      cho = CHO.indexOf(c)
+                      commitCurrent(ic)
+                      cho = choIdx
                       jung = -1
                       jong = 0
                       updateComposing(ic)
                       return
                   }
 
+                  // 4. 초성 + 중성 상태 (받침이 아직 없을 때)
                   if (jong == 0) {
                       val jongIdx = JONG.indexOf(c)
                       if (jongIdx > 0) {
                           jong = jongIdx
                           updateComposing(ic)
                       } else {
-                          ic.commitText(getCurrentString(), 1)
-                          cho = CHO.indexOf(c)
+                          // ㅃ, ㄸ, ㅉ 등 받침 불가 자음은 즉시 다음 음절 초성으로 진입
+                          commitCurrent(ic)
+                          cho = choIdx
                           jung = -1
                           jong = 0
                           updateComposing(ic)
@@ -381,7 +797,14 @@ jobs:
                       return
                   }
 
-                  if (isDoubleTap) {
+                  // 5. 초성 + 중성 + 종성까지 차 있는 상태 (단모음 자음충돌 제어 핵심 구간)
+                  val allowJongTwin = when (antiCollisionMode) {
+                      0 -> isDoubleTap
+                      1 -> isDoubleTap && (elapsed <= (doubleTapThresholdMs * 0.56).toLong().coerceAtLeast(155L))
+                      else -> false
+                  }
+
+                  if (allowJongTwin) {
                       val currentJongChar = JONG[jong]
                       if (currentJongChar == 'ㄱ' && c == 'ㄱ') {
                           jong = JONG.indexOf('ㄲ')
@@ -399,7 +822,7 @@ jobs:
                       ) {
                           val twin = toTwinConsonant(c)!!
                           jong = 0
-                          ic.commitText(getCurrentString(), 1)
+                          commitCurrent(ic)
                           cho = CHO.indexOf(twin)
                           jung = -1
                           jong = 0
@@ -408,6 +831,7 @@ jobs:
                       }
                   }
 
+                  // 겹받침 조합 (ㄹ+ㄱ=ㄺ 등, 같은 자음이 아닐 때)
                   val combinedJong = combineJong(JONG[jong], c)
                   if (combinedJong != null) {
                       jong = JONG.indexOf(combinedJong)
@@ -415,14 +839,18 @@ jobs:
                       return
                   }
 
-                  ic.commitText(getCurrentString(), 1)
-                  cho = CHO.indexOf(c)
+                  commitCurrent(ic)
+                  cho = choIdx
                   jung = -1
                   jong = 0
                   updateComposing(ic)
               }
 
               private fun handleVowel(v: Char, isDoubleTap: Boolean, ic: InputConnection) {
+                  val jungIdx = JUNG.indexOf(v)
+                  if (jungIdx < 0) return
+
+                  // 1. 받침이 있는 상태에서 모음이 들어오면 연음 법칙으로 다음 글자 초성 이동
                   if (cho != -1 && jung != -1 && jong != 0) {
                       val split = splitJong(JONG[jong])
                       val nextChoChar = if (split != null) {
@@ -433,14 +861,16 @@ jobs:
                           jong = 0
                           moved
                       }
-                      ic.commitText(getCurrentString(), 1)
-                      cho = CHO.indexOf(nextChoChar)
-                      jung = JUNG.indexOf(v)
+                      commitCurrent(ic)
+                      val nextChoIdx = CHO.indexOf(nextChoChar)
+                      cho = if (nextChoIdx >= 0) nextChoIdx else -1
+                      jung = jungIdx
                       jong = 0
                       updateComposing(ic)
                       return
                   }
 
+                  // 2. 중성이 이미 있는 상태
                   if (jung != -1) {
                       if (isDoubleTap) {
                           val doubleVowel = toDoubleVowel(JUNG[jung], v)
@@ -458,15 +888,16 @@ jobs:
                           return
                       }
 
-                      ic.commitText(getCurrentString(), 1)
+                      commitCurrent(ic)
                       cho = -1
-                      jung = JUNG.indexOf(v)
+                      jung = jungIdx
                       jong = 0
                       updateComposing(ic)
                       return
                   }
 
-                  jung = JUNG.indexOf(v)
+                  // 3. 초성만 있거나 빈 상태
+                  jung = jungIdx
                   updateComposing(ic)
               }
 
@@ -476,7 +907,20 @@ jobs:
                   lastTime = 0L
 
                   if (!isComposing()) {
-                      ic.deleteSurroundingText(1, 0)
+                      onInternalEdit()
+                      val selected = ic.getSelectedText(0)
+                      if (!selected.isNullOrEmpty()) {
+                          ic.commitText("", 1)
+                      } else {
+                          ic.deleteSurroundingText(1, 0)
+                      }
+                      return
+                  }
+
+                  if (!jasoBackspace) {
+                      onInternalEdit()
+                      ic.commitText("", 1)
+                      reset()
                       return
                   }
 
@@ -491,6 +935,7 @@ jobs:
                       val prevVowel = splitJung(JUNG[jung])
                       jung = if (prevVowel != null) JUNG.indexOf(prevVowel) else -1
                       if (cho == -1 && jung == -1) {
+                          onInternalEdit()
                           ic.commitText("", 1)
                           reset()
                       } else {
@@ -501,12 +946,19 @@ jobs:
 
                   if (cho != -1) {
                       cho = -1
+                      onInternalEdit()
                       ic.commitText("", 1)
                       reset()
                   }
               }
 
+              private fun commitCurrent(ic: InputConnection) {
+                  onInternalEdit()
+                  ic.commitText(getCurrentString(), 1)
+              }
+
               private fun updateComposing(ic: InputConnection) {
+                  onInternalEdit()
                   ic.setComposingText(getCurrentString(), 1)
               }
 
@@ -604,12 +1056,13 @@ jobs:
           }
           """)
 
-          # 8. SimpleQwertyService.kt (메인 입력기 + SMS 인증번호 바 + 갤럭시 진동 + iOS 타건음)
+          # 9. SimpleQwertyService.kt (메인 엔터프라이즈 IME 서비스)
           write_file("app/src/main/java/com/vega/simpleqwerty/SimpleQwertyService.kt", r"""
           package com.vega.simpleqwerty
 
           import android.Manifest
           import android.content.BroadcastReceiver
+          import android.content.ClipData
           import android.content.ClipboardManager
           import android.content.Context
           import android.content.Intent
@@ -625,32 +1078,58 @@ jobs:
           import android.os.Looper
           import android.os.VibrationEffect
           import android.os.Vibrator
+          import android.os.VibratorManager
           import android.provider.Telephony
+          import android.text.InputType
           import android.util.TypedValue
           import android.view.Gravity
           import android.view.HapticFeedbackConstants
           import android.view.KeyEvent
           import android.view.MotionEvent
           import android.view.View
+          import android.view.ViewGroup
+          import android.view.WindowInsets
           import android.view.inputmethod.EditorInfo
           import android.widget.FrameLayout
+          import android.widget.HorizontalScrollView
           import android.widget.LinearLayout
+          import android.widget.ScrollView
           import android.widget.TextView
+          import kotlin.math.abs
 
           class SimpleQwertyService : InputMethodService() {
 
-              private enum class Mode { HANGUL, ENGLISH, SYMBOL }
+              private enum class Mode {
+                  HANGUL, ENGLISH, SYMBOL, NUMPAD, PANEL_PHRASE, PANEL_CLIP, PANEL_EMOJI, PANEL_EDIT
+              }
 
-              private val automata = HangulAutomata()
+              private lateinit var prefs: KeyboardPrefs
+              private var soundEngine: SoundEngine? = null
+
+              private var lastInternalEditMs: Long = 0L
+              private val automata = HangulAutomata {
+                  lastInternalEditMs = System.currentTimeMillis()
+              }
+
               private var currentMode = Mode.HANGUL
-              private var isEngShifted = false
+              private var lastTextMode = Mode.HANGUL
+              private var isShifted = false
+              private var emojiTabIdx = 0
 
-              private var rootContainer: LinearLayout? = null
-              private var otpBarContainer: LinearLayout? = null
+              private var outerFrame: FrameLayout? = null
+              private var boardRoot: LinearLayout? = null
+              private var smartBarContainer: LinearLayout? = null
+              private var previewBubble: TextView? = null
+              private var systemNavBottomPx: Int = 0
+
               private val handler = Handler(Looper.getMainLooper())
               private var isBackspaceHeld = false
+              private var backspaceTickCount = 0
+              private var lastSpaceTapMs = 0L
 
-              private var soundEngine: IosSoundEngine? = null
+              // 양손 고속 타자 순서 꼬임 방지용 액티브 터치 상태
+              private var activeTouchCommit: (() -> Unit)? = null
+
               private var detectedOtp: String? = null
               private var lastUsedOtp: String? = null
 
@@ -658,22 +1137,32 @@ jobs:
                   override fun run() {
                       if (isBackspaceHeld) {
                           performBackspace()
-                          handler.postDelayed(this, 55L)
+                          backspaceTickCount++
+                          val nextDelay = when {
+                              backspaceTickCount > 18 -> 28L
+                              backspaceTickCount > 8 -> 42L
+                              else -> 58L
+                          }
+                          handler.postDelayed(this, nextDelay)
                       }
                   }
               }
 
-              // 실시간 문자(SMS) 수신 시 즉시 인증번호 추출
+              private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
+                  syncClipboardNow()
+              }
+
               private val smsReceiver = object : BroadcastReceiver() {
                   override fun onReceive(context: Context?, intent: Intent?) {
+                      if (!::prefs.isInitialized || !prefs.smsOtpAutoDetect) return
                       if (intent?.action == "android.provider.Telephony.SMS_RECEIVED") {
                           try {
                               val msgs = Telephony.Sms.Intents.getMessagesFromIntent(intent)
-                              val fullBody = msgs?.joinToString("") { it.displayMessageBody ?: "" } ?: ""
-                              val otp = extractOtpFromText(fullBody)
+                              val body = msgs?.joinToString("") { it.displayMessageBody ?: "" } ?: ""
+                              val otp = extractOtpFromText(body)
                               if (otp != null) {
                                   detectedOtp = otp
-                                  updateSmartTopBar()
+                                  refreshSmartBar()
                               }
                           } catch (_: Exception) {
                           }
@@ -683,7 +1172,15 @@ jobs:
 
               override fun onCreate() {
                   super.onCreate()
-                  soundEngine = IosSoundEngine(this)
+                  prefs = KeyboardPrefs(this)
+                  soundEngine = SoundEngine(this)
+
+                  try {
+                      val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                      cm?.addPrimaryClipChangedListener(clipListener)
+                  } catch (_: Exception) {
+                  }
+
                   try {
                       val filter = IntentFilter("android.provider.Telephony.SMS_RECEIVED")
                       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -697,6 +1194,11 @@ jobs:
 
               override fun onDestroy() {
                   try {
+                      val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                      cm?.removePrimaryClipChangedListener(clipListener)
+                  } catch (_: Exception) {
+                  }
+                  try {
                       unregisterReceiver(smsReceiver)
                   } catch (_: Exception) {
                   }
@@ -704,26 +1206,111 @@ jobs:
                   super.onDestroy()
               }
 
+              // 가로모드에서 화면 전체를 가리는 추출창 비활성화
+              override fun onEvaluateFullscreenMode(): Boolean = false
+
               override fun onCreateInputView(): View {
-                  val container = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setBackgroundColor(Color.parseColor("#1A1B1E"))
-                      setPadding(dp(4), dp(4), dp(4), dp(10))
+                  val frame = FrameLayout(this).apply {
+                      clipChildren = false
+                      clipToPadding = false
                       isHapticFeedbackEnabled = true
                   }
-                  rootContainer = container
+
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      isHapticFeedbackEnabled = true
+                  }
+
+                  val bubble = TextView(this).apply {
+                      visibility = View.GONE
+                      gravity = Gravity.CENTER
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+                      typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                      elevation = dp(6).toFloat()
+                  }
+
+                  frame.addView(root, FrameLayout.LayoutParams(
+                      FrameLayout.LayoutParams.MATCH_PARENT,
+                      FrameLayout.LayoutParams.WRAP_CONTENT
+                  ))
+                  frame.addView(bubble, FrameLayout.LayoutParams(dp(54), dp(58)))
+
+                  frame.setOnApplyWindowInsetsListener { _, insets ->
+                      val navBottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                          insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+                      } else {
+                          @Suppress("DEPRECATION")
+                          insets.systemWindowInsetBottom
+                      }
+                      if (navBottom != systemNavBottomPx) {
+                          systemNavBottomPx = navBottom
+                          applyBoardPadding()
+                      }
+                      insets
+                  }
+
+                  outerFrame = frame
+                  boardRoot = root
+                  previewBubble = bubble
+
+                  syncAutomataConfig()
                   renderKeyboard()
-                  return container
+                  return frame
               }
 
               override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
                   super.onStartInputView(info, restarting)
+                  activeTouchCommit = null
+                  hidePreviewBubble()
                   automata.reset()
-                  scanRecentSmsOrClipboardForOtp()
+                  syncAutomataConfig()
+                  syncClipboardNow()
+                  if (prefs.smsOtpAutoDetect) {
+                      scanRecentSmsOrClipOtp()
+                  } else {
+                      detectedOtp = null
+                  }
+
+                  // 입력창 성격에 따른 자동 자판 라우팅 (전화번호/숫자패드, 비밀번호 영문 전환, 일반창 한글 복귀)
+                  val inputType = info?.inputType ?: 0
+                  val cls = inputType and InputType.TYPE_MASK_CLASS
+                  val variation = inputType and InputType.TYPE_MASK_VARIATION
+
+                  currentMode = when {
+                      prefs.autoNumberPad && (cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE) -> {
+                          Mode.NUMPAD
+                      }
+                      prefs.autoEnglishPassword && cls == InputType.TYPE_CLASS_TEXT && (
+                          variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                          variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+                          variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                          variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+                          variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS ||
+                          variation == InputType.TYPE_TEXT_VARIATION_URI
+                      ) -> {
+                          isShifted = false
+                          Mode.ENGLISH
+                      }
+                      else -> {
+                          isShifted = false
+                          if (lastTextMode == Mode.ENGLISH || lastTextMode == Mode.HANGUL) lastTextMode else Mode.HANGUL
+                      }
+                  }
+
+                  syncSystemNavColor()
                   renderKeyboard()
               }
 
-              // 크롬 주소창, 웹뷰, 카톡 등에서 커서 강제 이동 시 조합 꼬임 완벽 방지
+              override fun onFinishInputView(finishingInput: Boolean) {
+                  activeTouchCommit = null
+                  isBackspaceHeld = false
+                  handler.removeCallbacks(backspaceRepeatRunnable)
+                  hidePreviewBubble()
+                  automata.finishComposing(currentInputConnection)
+                  super.onFinishInputView(finishingInput)
+              }
+
+              // 웹뷰·크롬 주소창·메신저에서 조합 깨짐 없이 외부 커서 이동만 정확히 감지
               override fun onUpdateSelection(
                   oldSelStart: Int,
                   oldSelEnd: Int,
@@ -732,35 +1319,64 @@ jobs:
                   candidatesStart: Int,
                   candidatesEnd: Int
               ) {
-                  super.onUpdateSelection(
-                      oldSelStart, oldSelEnd,
-                      newSelStart, newSelEnd,
-                      candidatesStart, candidatesEnd
-                  )
-                  if (candidatesStart != -1 && candidatesEnd != -1) {
-                      if (newSelStart != candidatesEnd || newSelEnd != candidatesEnd) {
-                          automata.finishComposing(currentInputConnection)
+                  super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+                  val now = System.currentTimeMillis()
+                  if (now - lastInternalEditMs < 95L) return
+
+                  if (automata.isComposing()) {
+                      val cursorJumpedAway = candidatesStart != -1 && (newSelStart != candidatesEnd || newSelEnd != candidatesEnd)
+                      val rangeSelected = newSelStart != newSelEnd
+                      val movedWithoutCandidate = candidatesStart == -1 && (oldSelStart != newSelStart || oldSelEnd != newSelEnd)
+                      if (cursorJumpedAway || rangeSelected || movedWithoutCandidate) {
+                          currentInputConnection?.finishComposingText()
+                          automata.reset()
                       }
-                  } else if (automata.isComposing()) {
-                      automata.reset()
                   }
               }
 
-              // 하드웨어 키보드 한/영 키 및 Shift+Space 호환
               override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
                   if (keyCode == KeyEvent.KEYCODE_LANGUAGE_SWITCH ||
                       (keyCode == KeyEvent.KEYCODE_SPACE && event?.isShiftPressed == true)
                   ) {
-                      automata.finishComposing(currentInputConnection)
-                      currentMode = if (currentMode == Mode.HANGUL) Mode.ENGLISH else Mode.HANGUL
-                      renderKeyboard()
+                      toggleHangulEnglish()
                       return true
                   }
                   return super.onKeyDown(keyCode, event)
               }
 
-              private fun scanRecentSmsOrClipboardForOtp() {
-                  // 1. 최근 3분 이내 수신된 문자함(Inbox)에서 인증번호 확인
+              private fun syncAutomataConfig() {
+                  automata.doubleTapThresholdMs = prefs.doubleTapMs.toLong()
+                  automata.antiCollisionMode = prefs.antiCollisionMode
+                  automata.enableDoubleTap = (prefs.hangulLayout != 2)
+                  automata.jasoBackspace = prefs.jasoBackspace
+              }
+
+              private fun syncSystemNavColor() {
+                  try {
+                      val bgColor = Color.parseColor(prefs.currentTheme().boardBgHex)
+                      window?.window?.navigationBarColor = bgColor
+                  } catch (_: Exception) {
+                  }
+              }
+
+              private fun applyBoardPadding() {
+                  val root = boardRoot ?: return
+                  val extraBottom = dp(prefs.bottomMarginDp) + systemNavBottomPx
+                  root.setPadding(dp(3), dp(4), dp(3), extraBottom)
+              }
+
+              private fun syncClipboardNow() {
+                  try {
+                      val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+                      val text = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() ?: return
+                      if (text.isNotBlank()) {
+                          prefs.addClip(text)
+                      }
+                  } catch (_: Exception) {
+                  }
+              }
+
+              private fun scanRecentSmsOrClipOtp() {
                   if (checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED) {
                       try {
                           val cursor = contentResolver.query(
@@ -788,19 +1404,12 @@ jobs:
                       }
                   }
 
-                  // 2. 클립보드에 복사된 인증번호 확인
                   try {
-                      val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                      val clipText = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim() ?: ""
-                      if (clipText.matches(Regex("^\\d{4,8}$"))) {
-                          if (clipText != lastUsedOtp) {
-                              detectedOtp = clipText
-                          }
-                      } else {
-                          val extracted = extractOtpFromText(clipText)
-                          if (extracted != null && extracted != lastUsedOtp) {
-                              detectedOtp = extracted
-                          }
+                      val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                      val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim() ?: ""
+                      val extracted = extractOtpFromText(clipText)
+                      if (extracted != null && extracted != lastUsedOtp) {
+                          detectedOtp = extracted
                       }
                   } catch (_: Exception) {
                   }
@@ -809,256 +1418,865 @@ jobs:
               private fun extractOtpFromText(text: String): String? {
                   if (text.isBlank()) return null
                   val keywords = listOf("인증", "번호", "코드", "승인", "확인", "비밀번호", "OTP", "code", "Code")
-                  val hasKeyword = keywords.any { text.contains(it) }
-                  if (!hasKeyword) return null
+                  if (keywords.none { text.contains(it) }) return null
 
-                  // [123456] 형태 우선 추출
-                  val bracketMatch = Regex("\\[(\\d{4,8})\\]").find(text)
-                  if (bracketMatch != null) return bracketMatch.groupValues[1]
+                  val bracket = Regex("\\[(\\d{4,8})\\]").find(text)
+                  if (bracket != null) return bracket.groupValues[1]
 
-                  // 키워드 뒤 4~8자리 숫자 추출
-                  val nearMatch = Regex("(?:인증|번호|코드|승인|확인|OTP|code|Code)[^0-9]{0,18}(\\d{4,8})").find(text)
-                  if (nearMatch != null) return nearMatch.groupValues[1]
+                  val near = Regex("(?:인증|번호|코드|승인|확인|OTP|code|Code)[^0-9]{0,20}(\\d{4,8})").find(text)
+                  if (near != null) return near.groupValues[1]
 
-                  // 일반 단독 4~8자리 숫자 추출
-                  val fallbackMatch = Regex("(?<!\\d)(\\d{4,8})(?!\\d)").find(text)
-                  return fallbackMatch?.groupValues?.get(1)
+                  return Regex("(?<!\\d)(\\d{4,8})(?!\\d)").find(text)?.groupValues?.get(1)
               }
 
               private fun renderKeyboard() {
-                  val root = rootContainer ?: return
+                  val root = boardRoot ?: return
+                  val theme = prefs.currentTheme()
+                  outerFrame?.setBackgroundColor(Color.parseColor(theme.boardBgHex))
+                  root.setBackgroundColor(Color.parseColor(theme.boardBgHex))
+                  applyBoardPadding()
                   root.removeAllViews()
 
-                  val prefs = getSharedPreferences("simple_qwerty_prefs", Context.MODE_PRIVATE)
-                  val keyHeightDp = prefs.getInt("key_height_dp", 54)
-
-                  // 상단 스마트 바 (문자 인증번호 원터치 붙여넣기 + 사운드/진동 빠른 토글)
-                  otpBarContainer = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      gravity = Gravity.CENTER_VERTICAL
-                      layoutParams = LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT,
-                          dp(36)
-                      ).apply { bottomMargin = dp(2) }
+                  // 1. 상단 스마트 바 (인증번호 배너 또는 만능 툴바)
+                  if (prefs.showToolbar || detectedOtp != null) {
+                      smartBarContainer = LinearLayout(this).apply {
+                          orientation = LinearLayout.HORIZONTAL
+                          gravity = Gravity.CENTER_VERTICAL
+                          layoutParams = LinearLayout.LayoutParams(
+                              LinearLayout.LayoutParams.MATCH_PARENT,
+                              dp(38)
+                          ).apply { bottomMargin = dp(3) }
+                      }
+                      root.addView(smartBarContainer)
+                      refreshSmartBar()
                   }
-                  root.addView(otpBarContainer)
-                  updateSmartTopBar()
 
-                  // 상단 숫자열 (1 ~ 0)
-                  val numRow = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
-                  root.addView(buildRow(numRow.map { KeySpec(it, sub = "", type = KeyType.NUMBER) }, heightDp = 38))
+                  // 2. 패널 모드일 때는 전용 패널 렌더링
+                  when (currentMode) {
+                      Mode.PANEL_PHRASE -> {
+                          root.addView(buildPhrasePanel(theme))
+                          root.addView(buildPanelFooterBar(theme))
+                          return
+                      }
+                      Mode.PANEL_CLIP -> {
+                          root.addView(buildClipboardPanel(theme))
+                          root.addView(buildPanelFooterBar(theme))
+                          return
+                      }
+                      Mode.PANEL_EMOJI -> {
+                          root.addView(buildEmojiSymbolPanel(theme))
+                          root.addView(buildPanelFooterBar(theme))
+                          return
+                      }
+                      Mode.PANEL_EDIT -> {
+                          root.addView(buildEditControlPanel(theme))
+                          root.addView(buildPanelFooterBar(theme))
+                          return
+                      }
+                      Mode.NUMPAD -> {
+                          root.addView(buildDedicatedNumpad(theme))
+                          return
+                      }
+                      else -> {}
+                  }
+
+                  // 3. 한손 조작 모드 래퍼 적용 (전체 / 좌측 쏠림 / 우측 쏠림)
+                  val typingArea = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                  }
+
+                  val keyH = prefs.keyHeightDp
+                  if (prefs.showNumberRow) {
+                      val numSyms = listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")")
+                      val nums = (1..9).map { it.toString() } + "0"
+                      val specs = nums.mapIndexed { idx, n ->
+                          KeySpec(
+                              label = n,
+                              sub = if (prefs.showSubLabel) numSyms[idx] else "",
+                              type = KeyType.NUMBER,
+                              longPressText = numSyms[idx]
+                          )
+                      }
+                      typingArea.addView(buildRow(specs, (keyH * 0.72f).toInt().coerceAtLeast(35), theme))
+                  }
 
                   when (currentMode) {
-                      Mode.HANGUL -> buildHangulBoard(root, keyHeightDp)
-                      Mode.ENGLISH -> buildEnglishBoard(root, keyHeightDp - 2)
-                      Mode.SYMBOL -> buildSymbolBoard(root, keyHeightDp - 2)
+                      Mode.HANGUL -> buildHangulBoard(typingArea, keyH, theme)
+                      Mode.ENGLISH -> buildEnglishBoard(typingArea, (keyH - 2).coerceAtLeast(42), theme)
+                      Mode.SYMBOL -> buildSymbolBoard(typingArea, (keyH - 2).coerceAtLeast(42), theme)
+                      else -> {}
                   }
 
-                  // 하단 기능키 바 (!#1, 한/영, 쉼표, 스페이스, 마침표, 스마트 엔터)
-                  root.addView(buildBottomBar())
+                  typingArea.addView(buildBottomBar((keyH * 0.90f).toInt().coerceAtLeast(44), theme))
+
+                  if (prefs.oneHandMode == 0) {
+                      root.addView(typingArea, LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ))
+                  } else {
+                      val oneHandRow = LinearLayout(this).apply {
+                          orientation = LinearLayout.HORIZONTAL
+                          gravity = Gravity.CENTER_VERTICAL
+                      }
+                      val sidePanel = buildOneHandSideControls(theme)
+                      if (prefs.oneHandMode == 1) {
+                          // 왼쪽 한손 모드
+                          oneHandRow.addView(typingArea, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.82f))
+                          oneHandRow.addView(sidePanel, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.18f))
+                      } else {
+                          // 오른쪽 한손 모드
+                          oneHandRow.addView(sidePanel, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.18f))
+                          oneHandRow.addView(typingArea, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.82f))
+                      }
+                      root.addView(oneHandRow, LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ))
+                  }
               }
 
-              private fun updateSmartTopBar() {
-                  val bar = otpBarContainer ?: return
+              private fun buildOneHandSideControls(theme: ThemeSpec): LinearLayout {
+                  return LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER
+                      setPadding(dp(4), dp(8), dp(4), dp(8))
+
+                      val expandBtn = createMiniActionBtn("⛶\n전체", theme) {
+                          prefs.oneHandMode = 0
+                          renderKeyboard()
+                      }
+                      val swapLabel = if (prefs.oneHandMode == 1) "▶\n우측" else "◀\n좌측"
+                      val swapBtn = createMiniActionBtn(swapLabel, theme) {
+                          prefs.oneHandMode = if (prefs.oneHandMode == 1) 2 else 1
+                          renderKeyboard()
+                      }
+                      addView(expandBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(64)).apply { bottomMargin = dp(8) })
+                      addView(swapBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(64)))
+                  }
+              }
+
+              private fun createMiniActionBtn(label: String, theme: ThemeSpec, onClick: () -> Unit): TextView {
+                  return TextView(this).apply {
+                      text = label
+                      gravity = Gravity.CENTER
+                      setTextColor(Color.parseColor(theme.textPrimaryHex))
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                      background = createKeyDrawable(theme.funcKeyHex, theme)
+                      setOnClickListener {
+                          triggerFeedback(it, kind = 1)
+                          onClick()
+                      }
+                  }
+              }
+
+              private fun refreshSmartBar() {
+                  val bar = smartBarContainer ?: return
+                  val theme = prefs.currentTheme()
                   bar.removeAllViews()
 
                   val otp = detectedOtp
                   if (otp != null) {
-                      // 문자 인증번호 감지 시 큼직한 원터치 입력 배너 표시
-                      val otpButton = TextView(this).apply {
-                          text = "🔑 인증번호 [ $otp ] 터치하여 바로 입력"
+                      val otpBtn = TextView(this).apply {
+                          text = "🔑 인증번호 [ $otp ] 터치하여 즉시 입력"
                           setTextColor(Color.WHITE)
-                          setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                          setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                           typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                           gravity = Gravity.CENTER
                           background = GradientDrawable().apply {
-                              setColor(Color.parseColor("#2563EB"))
+                              setColor(Color.parseColor(theme.accentKeyHex))
                               cornerRadius = dp(8).toFloat()
                           }
                           setOnClickListener {
-                              triggerFeedback(it, isModifier = true)
+                              triggerFeedback(it, kind = 1)
                               val ic = currentInputConnection
                               automata.finishComposing(ic)
-                              ic?.commitText(otp, 1)
+                              commitDirectText(otp)
                               lastUsedOtp = otp
                               detectedOtp = null
-                              updateSmartTopBar()
+                              if (!prefs.showToolbar) renderKeyboard() else refreshSmartBar()
                           }
                       }
-
                       val closeBtn = TextView(this).apply {
                           text = "✕"
-                          setTextColor(Color.parseColor("#B5BAC1"))
-                          setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                          setTextColor(Color.parseColor(theme.textPrimaryHex))
+                          setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                           gravity = Gravity.CENTER
-                          background = GradientDrawable().apply {
-                              setColor(Color.parseColor("#2B2D31"))
-                              cornerRadius = dp(8).toFloat()
-                          }
+                          background = createKeyDrawable(theme.toolbarBgHex, theme)
                           setOnClickListener {
                               lastUsedOtp = otp
                               detectedOtp = null
-                              updateSmartTopBar()
+                              if (!prefs.showToolbar) renderKeyboard() else refreshSmartBar()
                           }
                       }
-
-                      bar.addView(otpButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                      bar.addView(otpBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
                           setMargins(dp(2), dp(1), dp(4), dp(1))
                       })
-                      bar.addView(closeBtn, LinearLayout.LayoutParams(dp(38), LinearLayout.LayoutParams.MATCH_PARENT).apply {
+                      bar.addView(closeBtn, LinearLayout.LayoutParams(dp(36), LinearLayout.LayoutParams.MATCH_PARENT).apply {
                           setMargins(0, dp(1), dp(2), dp(1))
                       })
                       return
                   }
 
-                  // 평소 상단 툴바: 클립보드 붙여넣기 / 소리 토글 / 진동 토글
-                  val prefs = getSharedPreferences("simple_qwerty_prefs", Context.MODE_PRIVATE)
-                  val soundOn = prefs.getBoolean("sound_enabled", true)
-                  val vibMode = prefs.getInt("vib_mode", 0) // 0: 갤럭시 기본, 1: 강하게, 2: 끔
-
-                  val pasteChip = createToolbarChip("📋 붙여넣기") { v ->
-                      triggerFeedback(v, isModifier = true)
-                      val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                      val text = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
-                      if (!text.isNullOrEmpty()) {
-                          automata.finishComposing(currentInputConnection)
-                          currentInputConnection?.commitText(text, 1)
-                      }
+                  val scroll = HorizontalScrollView(this).apply {
+                      isHorizontalScrollBarEnabled = false
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.MATCH_PARENT
+                      )
+                  }
+                  val row = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
                   }
 
-                  val soundChip = createToolbarChip(if (soundOn) "🔊 애플타건음 켜짐" else "🔇 타건음 끔") { v ->
-                      val next = !soundOn
-                      prefs.edit().putBoolean("sound_enabled", next).apply()
-                      triggerFeedback(v, isModifier = true)
-                      updateSmartTopBar()
-                  }
-
-                  val vibLabel = when (vibMode) {
-                      0 -> "📳 진동: 갤럭시 기본"
-                      1 -> "📳 진동: 강하게"
-                      else -> "📴 진동: 끔"
-                  }
-                  val vibChip = createToolbarChip(vibLabel) { v ->
-                      val nextMode = (vibMode + 1) % 3
-                      prefs.edit().putInt("vib_mode", nextMode).apply()
-                      triggerFeedback(v, isModifier = true)
-                      updateSmartTopBar()
-                  }
-
-                  bar.addView(pasteChip, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-                      setMargins(dp(2), dp(2), dp(2), dp(2))
-                  })
-                  bar.addView(soundChip, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.15f).apply {
-                      setMargins(dp(2), dp(2), dp(2), dp(2))
-                  })
-                  bar.addView(vibChip, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.25f).apply {
-                      setMargins(dp(2), dp(2), dp(2), dp(2))
-                  })
-              }
-
-              private fun createToolbarChip(textLabel: String, onClick: (View) -> Unit): TextView {
-                  return TextView(this).apply {
-                      text = textLabel
-                      setTextColor(Color.parseColor("#D1D5DB"))
-                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                      typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                      gravity = Gravity.CENTER
-                      background = GradientDrawable().apply {
-                          setColor(Color.parseColor("#232529"))
-                          cornerRadius = dp(6).toFloat()
-                      }
-                      setOnClickListener { onClick(it) }
-                  }
-              }
-
-              private fun buildHangulBoard(root: LinearLayout, heightDp: Int) {
-                  val row1 = listOf(
-                      KeySpec("ㅂ", "ㅃ", KeyType.CONSONANT),
-                      KeySpec("ㅈ", "ㅉ", KeyType.CONSONANT),
-                      KeySpec("ㄷ", "ㄸ", KeyType.CONSONANT),
-                      KeySpec("ㄱ", "ㄲ", KeyType.CONSONANT),
-                      KeySpec("ㅅ", "ㅆ", KeyType.CONSONANT),
-                      KeySpec("ㅏ", "ㅑ/ㅐ", KeyType.VOWEL),
-                      KeySpec("ㅣ", "", KeyType.VOWEL)
-                  )
-                  val row2 = listOf(
-                      KeySpec("ㅁ", "", KeyType.CONSONANT),
-                      KeySpec("ㄴ", "", KeyType.CONSONANT),
-                      KeySpec("ㅇ", "", KeyType.CONSONANT),
-                      KeySpec("ㄹ", "", KeyType.CONSONANT),
-                      KeySpec("ㅎ", "", KeyType.CONSONANT),
-                      KeySpec("ㅗ", "ㅛ/ㅘ", KeyType.VOWEL),
-                      KeySpec("ㅓ", "ㅕ/ㅔ", KeyType.VOWEL)
-                  )
-                  val row3 = listOf(
-                      KeySpec("ㅋ", "", KeyType.CONSONANT),
-                      KeySpec("ㅌ", "", KeyType.CONSONANT),
-                      KeySpec("ㅊ", "", KeyType.CONSONANT),
-                      KeySpec("ㅍ", "", KeyType.CONSONANT),
-                      KeySpec("ㅜ", "ㅠ/ㅝ", KeyType.VOWEL),
-                      KeySpec("ㅡ", "ㅢ", KeyType.VOWEL),
-                      KeySpec("⌫", "", KeyType.BACKSPACE)
-                  )
-
-                  root.addView(buildRow(row1, heightDp))
-                  root.addView(buildRow(row2, heightDp))
-                  root.addView(buildRow(row3, heightDp))
-              }
-
-              private fun buildEnglishBoard(root: LinearLayout, heightDp: Int) {
-                  val r1 = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p")
-                  val r2 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l")
-                  val r3 = listOf("⇧", "z", "x", "c", "v", "b", "n", "m", "⌫")
-
-                  root.addView(buildRow(r1.map {
-                      val label = if (isEngShifted) it.uppercase() else it
-                      KeySpec(label, "", KeyType.CONSONANT)
-                  }, heightDp))
-
-                  root.addView(buildRow(r2.map {
-                      val label = if (isEngShifted) it.uppercase() else it
-                      KeySpec(label, "", KeyType.CONSONANT)
-                  }, heightDp, horizontalPaddingDp = 14))
-
-                  root.addView(buildRow(r3.map {
-                      when (it) {
-                          "⇧" -> KeySpec("⇧", "", KeyType.SHIFT, weight = 1.4f)
-                          "⌫" -> KeySpec("⌫", "", KeyType.BACKSPACE, weight = 1.4f)
-                          else -> {
-                              val label = if (isEngShifted) it.uppercase() else it
-                              KeySpec(label, "", KeyType.CONSONANT)
+                  fun addChip(title: String, active: Boolean = false, action: () -> Unit) {
+                      val chip = TextView(this).apply {
+                          text = title
+                          setTextColor(if (active) Color.WHITE else Color.parseColor(theme.textPrimaryHex))
+                          setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                          typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                          gravity = Gravity.CENTER
+                          setPadding(dp(11), 0, dp(11), 0)
+                          background = GradientDrawable().apply {
+                              setColor(Color.parseColor(if (active) theme.accentKeyHex else theme.toolbarBgHex))
+                              cornerRadius = dp(7).toFloat()
+                          }
+                          setOnClickListener {
+                              triggerFeedback(it, kind = 1)
+                              action()
                           }
                       }
-                  }, heightDp))
+                      row.addView(chip, LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.WRAP_CONTENT,
+                          dp(32)
+                      ).apply { setMargins(dp(2), 0, dp(2), 0) })
+                  }
+
+                  addChip("📌 상용구", currentMode == Mode.PANEL_PHRASE) {
+                      automata.finishComposing(currentInputConnection)
+                      currentMode = if (currentMode == Mode.PANEL_PHRASE) lastTextMode else Mode.PANEL_PHRASE
+                      renderKeyboard()
+                  }
+                  addChip("📋 클립보드", currentMode == Mode.PANEL_CLIP) {
+                      automata.finishComposing(currentInputConnection)
+                      syncClipboardNow()
+                      currentMode = if (currentMode == Mode.PANEL_CLIP) lastTextMode else Mode.PANEL_CLIP
+                      renderKeyboard()
+                  }
+                  addChip("😊 기호·이모지", currentMode == Mode.PANEL_EMOJI) {
+                      automata.finishComposing(currentInputConnection)
+                      currentMode = if (currentMode == Mode.PANEL_EMOJI) lastTextMode else Mode.PANEL_EMOJI
+                      renderKeyboard()
+                  }
+                  addChip("✥ 편집", currentMode == Mode.PANEL_EDIT) {
+                      automata.finishComposing(currentInputConnection)
+                      currentMode = if (currentMode == Mode.PANEL_EDIT) lastTextMode else Mode.PANEL_EDIT
+                      renderKeyboard()
+                  }
+                  addChip("🎨 ${theme.name}") {
+                      prefs.themeId = (prefs.themeId + 1) % KeyboardPrefs.THEMES.size
+                      syncSystemNavColor()
+                      renderKeyboard()
+                  }
+                  val soundShort = when (prefs.soundPack) {
+                      0 -> "🔊 애플음"
+                      1 -> "🔊 흑축"
+                      2 -> "🔊 청축"
+                      3 -> "🔊 물방울"
+                      4 -> "🔊 타자기"
+                      else -> "🔇 무음"
+                  }
+                  addChip(soundShort) {
+                      prefs.soundPack = (prefs.soundPack + 1) % 6
+                      refreshSmartBar()
+                  }
+                  val handLabel = when (prefs.oneHandMode) {
+                      1 -> "🤚 좌측모드"
+                      2 -> "🤚 우측모드"
+                      else -> "🤚 한손모드"
+                  }
+                  addChip(handLabel, prefs.oneHandMode != 0) {
+                      prefs.oneHandMode = (prefs.oneHandMode + 1) % 3
+                      renderKeyboard()
+                  }
+                  addChip("⚙️ 설정") {
+                      openSettingsActivity()
+                  }
+
+                  scroll.addView(row)
+                  bar.addView(scroll)
               }
 
-              private fun buildSymbolBoard(root: LinearLayout, heightDp: Int) {
-                  val r1 = listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")")
-                  val r2 = listOf("-", "_", "=", "+", "/", "?", "~", "`", ":", ";")
-                  val r3 = listOf("\"", "'", "<", ">", "[", "]", "{", "}", "\\", "⌫")
+              private fun buildHangulBoard(container: LinearLayout, heightDp: Int, theme: ThemeSpec) {
+                  val lpMode = prefs.longPressMode
+                  val showSub = prefs.showSubLabel
 
-                  root.addView(buildRow(r1.map { KeySpec(it, "", KeyType.CONSONANT) }, heightDp))
-                  root.addView(buildRow(r2.map { KeySpec(it, "", KeyType.CONSONANT) }, heightDp))
-                  root.addView(buildRow(r3.map {
-                      if (it == "⌫") KeySpec("⌫", "", KeyType.BACKSPACE)
-                      else KeySpec(it, "", KeyType.CONSONANT)
-                  }, heightDp))
+                  fun makeKey(
+                      main: String,
+                      type: KeyType,
+                      twinOrDouble: String = "",
+                      symHint: String = "",
+                      swipeUp: Char? = null
+                  ): KeySpec {
+                      val lpText = when (lpMode) {
+                          0 -> symHint
+                          1 -> twinOrDouble.take(1)
+                          else -> ""
+                      }
+                      val subDisplay = if (!showSub) "" else when (lpMode) {
+                          0 -> if (symHint.isNotEmpty() && twinOrDouble.isNotEmpty()) "${twinOrDouble.take(1)}·$symHint"
+                               else symHint.ifEmpty { twinOrDouble }
+                          1 -> twinOrDouble
+                          else -> twinOrDouble
+                      }
+                      return KeySpec(
+                          label = main,
+                          sub = subDisplay,
+                          type = type,
+                          swipeDownChar = twinOrDouble.firstOrNull(),
+                          swipeUpChar = swipeUp,
+                          longPressText = lpText
+                      )
+                  }
+
+                  when (prefs.hangulLayout) {
+                      0 -> {
+                          // 0: 정통 베가 7열 3단 심플쿼티
+                          val r1 = listOf(
+                              makeKey("ㅂ", KeyType.CONSONANT, "ㅃ", "?"),
+                              makeKey("ㅈ", KeyType.CONSONANT, "ㅉ", "!"),
+                              makeKey("ㄷ", KeyType.CONSONANT, "ㄸ", "@"),
+                              makeKey("ㄱ", KeyType.CONSONANT, "ㄲ", "#"),
+                              makeKey("ㅅ", KeyType.CONSONANT, "ㅆ", "~"),
+                              makeKey("ㅏ", KeyType.VOWEL, "ㅑ", "ㅐ", swipeUp = 'ㅐ'),
+                              makeKey("ㅣ", KeyType.VOWEL, "", ";")
+                          )
+                          val r2 = listOf(
+                              makeKey("ㅁ", KeyType.CONSONANT, "", "("),
+                              makeKey("ㄴ", KeyType.CONSONANT, "", ")"),
+                              makeKey("ㅇ", KeyType.CONSONANT, "", "-"),
+                              makeKey("ㄹ", KeyType.CONSONANT, "", "/"),
+                              makeKey("ㅎ", KeyType.CONSONANT, "", ":"),
+                              makeKey("ㅗ", KeyType.VOWEL, "ㅛ", "+"),
+                              makeKey("ㅓ", KeyType.VOWEL, "ㅕ", "ㅔ", swipeUp = 'ㅔ')
+                          )
+                          val r3 = listOf(
+                              makeKey("ㅋ", KeyType.CONSONANT, "", "\""),
+                              makeKey("ㅌ", KeyType.CONSONANT, "", "'"),
+                              makeKey("ㅊ", KeyType.CONSONANT, "", "&"),
+                              makeKey("ㅍ", KeyType.CONSONANT, "", "*"),
+                              makeKey("ㅜ", KeyType.VOWEL, "ㅠ", "_"),
+                              makeKey("ㅡ", KeyType.VOWEL, "", "="),
+                              KeySpec("⌫", "", KeyType.BACKSPACE)
+                          )
+                          container.addView(buildRow(r1, heightDp, theme))
+                          container.addView(buildRow(r2, heightDp, theme))
+                          container.addView(buildRow(r3, heightDp, theme))
+                      }
+                      1 -> {
+                          // 1: 8열 단모음 배열 (ㅐ, ㅔ 별도 배치)
+                          val r1 = listOf(
+                              makeKey("ㅂ", KeyType.CONSONANT, "ㅃ", "?"),
+                              makeKey("ㅈ", KeyType.CONSONANT, "ㅉ", "!"),
+                              makeKey("ㄷ", KeyType.CONSONANT, "ㄸ", "@"),
+                              makeKey("ㄱ", KeyType.CONSONANT, "ㄲ", "#"),
+                              makeKey("ㅅ", KeyType.CONSONANT, "ㅆ", "~"),
+                              makeKey("ㅗ", KeyType.VOWEL, "ㅛ", "+"),
+                              makeKey("ㅏ", KeyType.VOWEL, "ㅑ", "("),
+                              makeKey("ㅐ", KeyType.VOWEL, "ㅒ", ")")
+                          )
+                          val r2 = listOf(
+                              makeKey("ㅁ", KeyType.CONSONANT, "", "-"),
+                              makeKey("ㄴ", KeyType.CONSONANT, "", "/"),
+                              makeKey("ㅇ", KeyType.CONSONANT, "", ":"),
+                              makeKey("ㄹ", KeyType.CONSONANT, "", ";"),
+                              makeKey("ㅎ", KeyType.CONSONANT, "", "\""),
+                              makeKey("ㅓ", KeyType.VOWEL, "ㅕ", "'"),
+                              makeKey("ㅜ", KeyType.VOWEL, "ㅠ", "_"),
+                              makeKey("ㅣ", KeyType.VOWEL, "", "=")
+                          )
+                          val r3 = listOf(
+                              makeKey("ㅋ", KeyType.CONSONANT, "", "&"),
+                              makeKey("ㅌ", KeyType.CONSONANT, "", "*"),
+                              makeKey("ㅊ", KeyType.CONSONANT, "", "%"),
+                              makeKey("ㅍ", KeyType.CONSONANT, "", "$"),
+                              makeKey("ㅡ", KeyType.VOWEL, "", "^"),
+                              makeKey("ㅔ", KeyType.VOWEL, "ㅖ", "\\"),
+                              KeySpec("⌫", "", KeyType.BACKSPACE, weight = 1.8f)
+                          )
+                          container.addView(buildRow(r1, heightDp, theme))
+                          container.addView(buildRow(r2, heightDp, theme))
+                          container.addView(buildRow(r3, heightDp, theme))
+                      }
+                      else -> {
+                          // 2: 10열 표준 두벌식 쿼티
+                          val r1Base = if (isShifted) listOf("ㅃ", "ㅉ", "ㄸ", "ㄲ", "ㅆ", "ㅛ", "ㅕ", "ㅑ", "ㅒ", "ㅖ")
+                                       else listOf("ㅂ", "ㅈ", "ㄷ", "ㄱ", "ㅅ", "ㅛ", "ㅕ", "ㅑ", "ㅐ", "ㅔ")
+                          val r1Twin = listOf("ㅃ", "ㅉ", "ㄸ", "ㄲ", "ㅆ", "", "", "", "ㅒ", "ㅖ")
+                          val r2 = listOf("ㅁ", "ㄴ", "ㅇ", "ㄹ", "ㅎ", "ㅗ", "ㅓ", "ㅏ", "ㅣ")
+                          val r3 = listOf("ㅋ", "ㅌ", "ㅊ", "ㅍ", "ㅠ", "ㅜ", "ㅡ")
+
+                          container.addView(buildRow(r1Base.mapIndexed { idx, ch ->
+                              val isV = idx >= 5
+                              makeKey(ch, if (isV) KeyType.VOWEL else KeyType.CONSONANT, r1Twin[idx], "")
+                          }, heightDp, theme))
+
+                          container.addView(buildRow(r2.mapIndexed { idx, ch ->
+                              val isV = idx >= 5
+                              makeKey(ch, if (isV) KeyType.VOWEL else KeyType.CONSONANT, "", "")
+                          }, heightDp, theme, horizontalPaddingDp = 12))
+
+                          val row3Specs = mutableListOf<KeySpec>()
+                          row3Specs.add(KeySpec("⇧", "", KeyType.SHIFT, weight = 1.4f))
+                          r3.forEachIndexed { idx, ch ->
+                              val isV = idx >= 4
+                              row3Specs.add(makeKey(ch, if (isV) KeyType.VOWEL else KeyType.CONSONANT, "", ""))
+                          }
+                          row3Specs.add(KeySpec("⌫", "", KeyType.BACKSPACE, weight = 1.4f))
+                          container.addView(buildRow(row3Specs, heightDp, theme))
+                      }
+                  }
               }
 
-              private fun buildBottomBar(): LinearLayout {
+              private fun buildEnglishBoard(container: LinearLayout, heightDp: Int, theme: ThemeSpec) {
+                  val r1 = listOf("q" to "ㅂ", "w" to "ㅈ", "e" to "ㄷ", "r" to "ㄱ", "t" to "ㅅ", "y" to "ㅛ", "u" to "ㅕ", "i" to "ㅑ", "o" to "ㅐ", "p" to "ㅔ")
+                  val r2 = listOf("a" to "ㅁ", "s" to "ㄴ", "d" to "ㅇ", "f" to "ㄹ", "g" to "ㅎ", "h" to "ㅗ", "j" to "ㅓ", "k" to "ㅏ", "l" to "ㅣ")
+                  val r3 = listOf("z" to "ㅋ", "x" to "ㅌ", "c" to "ㅊ", "v" to "ㅍ", "b" to "ㅠ", "n" to "ㅜ", "m" to "ㅡ")
+
+                  val showKr = prefs.showHangulOnEnglish && prefs.showSubLabel
+
+                  container.addView(buildRow(r1.map { (en, kr) ->
+                      val label = if (isShifted) en.uppercase() else en
+                      KeySpec(label, if (showKr) kr else "", KeyType.CONSONANT)
+                  }, heightDp, theme))
+
+                  container.addView(buildRow(r2.map { (en, kr) ->
+                      val label = if (isShifted) en.uppercase() else en
+                      KeySpec(label, if (showKr) kr else "", KeyType.CONSONANT)
+                  }, heightDp, theme, horizontalPaddingDp = 14))
+
+                  val row3Specs = mutableListOf<KeySpec>()
+                  row3Specs.add(KeySpec("⇧", "", KeyType.SHIFT, weight = 1.45f))
+                  for ((en, kr) in r3) {
+                      val label = if (isShifted) en.uppercase() else en
+                      row3Specs.add(KeySpec(label, if (showKr) kr else "", KeyType.CONSONANT))
+                  }
+                  row3Specs.add(KeySpec("⌫", "", KeyType.BACKSPACE, weight = 1.45f))
+                  container.addView(buildRow(row3Specs, heightDp, theme))
+              }
+
+              private fun buildSymbolBoard(container: LinearLayout, heightDp: Int, theme: ThemeSpec) {
+                  val r1 = if (!isShifted) listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")")
+                           else listOf("~", "`", "|", "•", "√", "π", "÷", "×", "§", "∆")
+                  val r2 = if (!isShifted) listOf("-", "_", "=", "+", "/", "?", "~", ":", ";", "\\")
+                           else listOf("₩", "€", "£", "¥", "$", "¢", "°", "±", "≠", "≈")
+                  val r3 = if (!isShifted) listOf("\"", "'", "<", ">", "[", "]", "{", "}")
+                           else listOf("★", "☆", "♡", "♥", "※", "✓", "→", "←")
+
+                  container.addView(buildRow(r1.map { KeySpec(it, "", KeyType.CONSONANT) }, heightDp, theme))
+                  container.addView(buildRow(r2.map { KeySpec(it, "", KeyType.CONSONANT) }, heightDp, theme))
+
+                  val row3Specs = mutableListOf<KeySpec>()
+                  row3Specs.add(KeySpec(if (isShifted) "1/2" else "2/2", "", KeyType.SHIFT, weight = 1.3f))
+                  r3.forEach { row3Specs.add(KeySpec(it, "", KeyType.CONSONANT)) }
+                  row3Specs.add(KeySpec("⌫", "", KeyType.BACKSPACE, weight = 1.3f))
+                  container.addView(buildRow(row3Specs, heightDp, theme))
+              }
+
+              private fun buildDedicatedNumpad(theme: ThemeSpec): LinearLayout {
+                  val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  val h = prefs.keyHeightDp
+                  wrap.addView(buildRow(listOf(
+                      KeySpec("-", "", KeyType.FUNCTION, weight = 0.8f),
+                      KeySpec("1", "", KeyType.CONSONANT),
+                      KeySpec("2", "", KeyType.CONSONANT),
+                      KeySpec("3", "", KeyType.CONSONANT),
+                      KeySpec("⌫", "", KeyType.BACKSPACE, weight = 0.9f)
+                  ), h, theme))
+                  wrap.addView(buildRow(listOf(
+                      KeySpec("+", "", KeyType.FUNCTION, weight = 0.8f),
+                      KeySpec("4", "", KeyType.CONSONANT),
+                      KeySpec("5", "", KeyType.CONSONANT),
+                      KeySpec("6", "", KeyType.CONSONANT),
+                      KeySpec("간격", "", KeyType.SPACE, weight = 0.9f)
+                  ), h, theme))
+                  wrap.addView(buildRow(listOf(
+                      KeySpec("*", "", KeyType.FUNCTION, weight = 0.8f),
+                      KeySpec("7", "", KeyType.CONSONANT),
+                      KeySpec("8", "", KeyType.CONSONANT),
+                      KeySpec("9", "", KeyType.CONSONANT),
+                      KeySpec(".", "", KeyType.FUNCTION, weight = 0.9f)
+                  ), h, theme))
+                  wrap.addView(buildRow(listOf(
+                      KeySpec("가/A", "", KeyType.MODE_LANG, weight = 0.8f),
+                      KeySpec("#", "", KeyType.FUNCTION),
+                      KeySpec("0", "", KeyType.CONSONANT),
+                      KeySpec(",", "", KeyType.FUNCTION),
+                      KeySpec(resolveEnterLabel(), "", KeyType.ENTER, weight = 0.9f)
+                  ), h, theme))
+                  return wrap
+              }
+
+              private fun buildBottomBar(heightDp: Int, theme: ThemeSpec): LinearLayout {
                   val symLabel = if (currentMode == Mode.SYMBOL) "가/A" else "!#1"
-                  val langLabel = if (currentMode == Mode.HANGUL) "한/영 (한)" else "한/영 (EN)"
-                  val enterLabel = resolveEnterLabel()
+                  val langLabel = if (currentMode == Mode.ENGLISH) "한/영(EN)" else "한/영(한)"
+                  val spaceHint = if (prefs.spaceCursorMove) "◀ 간격 ▶" else "간격"
 
                   val specs = listOf(
                       KeySpec(symLabel, "", KeyType.MODE_SYMBOL, weight = 1.0f),
-                      KeySpec(langLabel, "", KeyType.MODE_LANG, weight = 1.35f),
-                      KeySpec(",", "", KeyType.FUNCTION, weight = 0.75f),
-                      KeySpec("간격", "", KeyType.SPACE, weight = 2.35f),
-                      KeySpec(".", "", KeyType.FUNCTION, weight = 0.75f),
-                      KeySpec(enterLabel, "", KeyType.ENTER, weight = 1.25f)
+                      KeySpec(langLabel, "", KeyType.MODE_LANG, weight = 1.3f),
+                      KeySpec(",", "?", KeyType.FUNCTION, weight = 0.72f, longPressText = "?"),
+                      KeySpec(spaceHint, "", KeyType.SPACE, weight = 2.45f),
+                      KeySpec(".", "!", KeyType.FUNCTION, weight = 0.72f, longPressText = "!"),
+                      KeySpec(resolveEnterLabel(), "", KeyType.ENTER, weight = 1.25f)
                   )
-                  return buildRow(specs, heightDp = 50)
+                  return buildRow(specs, heightDp, theme)
+              }
+
+              // 상용구 패널
+              private fun buildPhrasePanel(theme: ThemeSpec): View {
+                  val phrases = prefs.getPhrases()
+                  val scroll = ScrollView(this).apply {
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          dp(prefs.keyHeightDp * 3 + 22)
+                      )
+                  }
+                  val listLayout = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(6), dp(4), dp(6), dp(4))
+                  }
+
+                  val header = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(dp(4), 0, dp(4), dp(6))
+                  }
+                  val title = TextView(this).apply {
+                      text = "📌 자주 쓰는 상용구 (터치 시 즉시 입력)"
+                      setTextColor(Color.parseColor(theme.textSubHex))
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                  }
+                  val manageBtn = TextView(this).apply {
+                      text = "+ 상용구 편집/추가"
+                      setTextColor(Color.WHITE)
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                      setPadding(dp(10), dp(4), dp(10), dp(4))
+                      background = GradientDrawable().apply {
+                          setColor(Color.parseColor(theme.accentKeyHex))
+                          cornerRadius = dp(6).toFloat()
+                      }
+                      setOnClickListener { openSettingsActivity() }
+                  }
+                  header.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                  header.addView(manageBtn)
+                  listLayout.addView(header)
+
+                  for (item in phrases) {
+                      val card = LinearLayout(this).apply {
+                          orientation = LinearLayout.HORIZONTAL
+                          gravity = Gravity.CENTER_VERTICAL
+                          setPadding(dp(12), dp(10), dp(12), dp(10))
+                          background = createKeyDrawable(theme.consonantKeyHex, theme)
+                          setOnClickListener {
+                              triggerFeedback(it, kind = 0)
+                              commitDirectText(item.content)
+                          }
+                      }
+                      if (item.shortcut.isNotEmpty()) {
+                          val badge = TextView(this).apply {
+                              text = item.shortcut
+                              setTextColor(Color.WHITE)
+                              setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                              setPadding(dp(7), dp(2), dp(7), dp(2))
+                              background = GradientDrawable().apply {
+                                  setColor(Color.parseColor(theme.accentKeyHex))
+                                  cornerRadius = dp(5).toFloat()
+                              }
+                          }
+                          card.addView(badge, LinearLayout.LayoutParams(
+                              LinearLayout.LayoutParams.WRAP_CONTENT,
+                              LinearLayout.LayoutParams.WRAP_CONTENT
+                          ).apply { rightMargin = dp(8) })
+                      }
+                      val contentTv = TextView(this).apply {
+                          text = item.content
+                          maxLines = 2
+                          setTextColor(Color.parseColor(theme.textPrimaryHex))
+                          setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                      }
+                      card.addView(contentTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                      listLayout.addView(card, LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ).apply { bottomMargin = dp(6) })
+                  }
+
+                  scroll.addView(listLayout)
+                  return scroll
+              }
+
+              // 멀티 클립보드 패널 (핀 고정 및 삭제 지원)
+              private fun buildClipboardPanel(theme: ThemeSpec): View {
+                  val clips = prefs.getClips()
+                  val scroll = ScrollView(this).apply {
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          dp(prefs.keyHeightDp * 3 + 22)
+                      )
+                  }
+                  val listLayout = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(6), dp(4), dp(6), dp(4))
+                  }
+
+                  val header = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(dp(4), 0, dp(4), dp(6))
+                  }
+                  val title = TextView(this).apply {
+                      text = if (clips.isEmpty()) "📋 복사한 텍스트가 여기에 자동 저장됩니다." else "📋 최근 클립보드 (최대 20개 · 📌 고정 가능)"
+                      setTextColor(Color.parseColor(theme.textSubHex))
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                  }
+                  header.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                  if (clips.any { !it.pinned }) {
+                      val clearBtn = TextView(this).apply {
+                          text = "비고정 전체삭제"
+                          setTextColor(Color.parseColor(theme.textPrimaryHex))
+                          setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                          setPadding(dp(8), dp(4), dp(8), dp(4))
+                          background = createKeyDrawable(theme.funcKeyHex, theme)
+                          setOnClickListener {
+                              prefs.clearUnpinnedClips()
+                              renderKeyboard()
+                          }
+                      }
+                      header.addView(clearBtn)
+                  }
+                  listLayout.addView(header)
+
+                  for (clip in clips) {
+                      val row = LinearLayout(this).apply {
+                          orientation = LinearLayout.HORIZONTAL
+                          gravity = Gravity.CENTER_VERTICAL
+                          setPadding(dp(10), dp(8), dp(8), dp(8))
+                          background = createKeyDrawable(if (clip.pinned) theme.vowelKeyHex else theme.consonantKeyHex, theme)
+                      }
+                      val tv = TextView(this).apply {
+                          text = clip.text
+                          maxLines = 2
+                          setTextColor(Color.parseColor(theme.textPrimaryHex))
+                          setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                          setOnClickListener {
+                              triggerFeedback(it, kind = 0)
+                              commitDirectText(clip.text)
+                          }
+                      }
+                      val pinBtn = TextView(this).apply {
+                          text = if (clip.pinned) "📌" else "📍"
+                          setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                          setPadding(dp(8), dp(4), dp(8), dp(4))
+                          setOnClickListener {
+                              prefs.togglePinClip(clip.text)
+                              renderKeyboard()
+                          }
+                      }
+                      val delBtn = TextView(this).apply {
+                          text = "✕"
+                          setTextColor(Color.parseColor(theme.textSubHex))
+                          setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                          setPadding(dp(8), dp(4), dp(8), dp(4))
+                          setOnClickListener {
+                              prefs.deleteClip(clip.text)
+                              renderKeyboard()
+                          }
+                      }
+                      row.addView(tv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                      row.addView(pinBtn)
+                      row.addView(delBtn)
+                      listLayout.addView(row, LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ).apply { bottomMargin = dp(5) })
+                  }
+
+                  scroll.addView(listLayout)
+                  return scroll
+              }
+
+              // 이모지 & 특수기호 4탭 팔레트
+              private fun buildEmojiSymbolPanel(theme: ThemeSpec): View {
+                  val wrap = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          dp(prefs.keyHeightDp * 3 + 22)
+                      )
+                  }
+
+                  val tabs = listOf("😊 인기 이모지", "★ 특수기호", "【】 괄호·단위", "① 원문자·화살표")
+                  val tabRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      setPadding(dp(4), dp(2), dp(4), dp(4))
+                  }
+                  tabs.forEachIndexed { idx, label ->
+                      val tabBtn = TextView(this).apply {
+                          text = label
+                          gravity = Gravity.CENTER
+                          setTextColor(if (emojiTabIdx == idx) Color.WHITE else Color.parseColor(theme.textPrimaryHex))
+                          setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                          background = GradientDrawable().apply {
+                              setColor(Color.parseColor(if (emojiTabIdx == idx) theme.accentKeyHex else theme.funcKeyHex))
+                              cornerRadius = dp(6).toFloat()
+                          }
+                          setOnClickListener {
+                              emojiTabIdx = idx
+                              renderKeyboard()
+                          }
+                      }
+                      tabRow.addView(tabBtn, LinearLayout.LayoutParams(0, dp(30), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+                  }
+                  wrap.addView(tabRow)
+
+                  val items = when (emojiTabIdx) {
+                      0 -> listOf(
+                          "😊", "😂", "🤣", "😍", "🥰", "😎", "🤔", "😭",
+                          "👍", "👏", "🙏", "🔥", "❤️", "💕", "✨", "🎉",
+                          "✅", "📌", "💡", "⚡", "💪", "🙌", "🥳", "😴",
+                          "😅", "😉", "🫡", "🤝", "💯", "🚀", "☕", "🍀"
+                      )
+                      1 -> listOf(
+                          "★", "☆", "♡", "♥", "※", "◆", "◇", "■",
+                          "□", "●", "○", "▲", "△", "▼", "▽", "✓",
+                          "✕", "✦", "✧", "♪", "♫", "§", "¶", "†",
+                          "…", "·", "ㆍ", "∼", "±", "×", "÷", "≠"
+                      )
+                      2 -> listOf(
+                          "【", "】", "『", "』", "「", "」", "《", "》",
+                          "〈", "〉", "〔", "〕", "“", "”", "‘", "’",
+                          "₩", "$", "€", "¥", "£", "%", "‰", "℃",
+                          "℉", "㎡", "㎢", "㎝", "㎜", "㎏", "㎎", "ℓ"
+                      )
+                      else -> listOf(
+                          "①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧",
+                          "⑨", "⑩", "㉠", "㉡", "㉢", "㉣", "㉤", "㉥",
+                          "→", "←", "↑", "↓", "↔", "↕", "⇒", "⇐",
+                          "▶", "◀", "▲", "▼", "☞", "☜", "㈜", "㉿"
+                      )
+                  }
+
+                  val scroll = ScrollView(this).apply {
+                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+                  }
+                  val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  for (chunk in items.chunked(8)) {
+                      val r = LinearLayout(this).apply {
+                          orientation = LinearLayout.HORIZONTAL
+                          layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42))
+                      }
+                      for (sym in chunk) {
+                          val cell = TextView(this).apply {
+                              text = sym
+                              gravity = Gravity.CENTER
+                              setTextColor(Color.parseColor(theme.textPrimaryHex))
+                              setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+                              background = createKeyDrawable(theme.consonantKeyHex, theme)
+                              setOnClickListener {
+                                  triggerFeedback(it, kind = 0)
+                                  commitDirectText(sym)
+                              }
+                          }
+                          r.addView(cell, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                              setMargins(dp(2), dp(2), dp(2), dp(2))
+                          })
+                      }
+                      grid.addView(r)
+                  }
+                  scroll.addView(grid)
+                  wrap.addView(scroll)
+                  return wrap
+              }
+
+              // 만능 커서 & 텍스트 편집 패드
+              private fun buildEditControlPanel(theme: ThemeSpec): View {
+                  val wrap = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(4), dp(4), dp(4), dp(4))
+                  }
+                  val rowH = dp(48)
+
+                  fun editBtn(label: String, bgHex: String = theme.consonantKeyHex, onClick: () -> Unit): TextView {
+                      return TextView(this).apply {
+                          text = label
+                          gravity = Gravity.CENTER
+                          setTextColor(Color.parseColor(theme.textPrimaryHex))
+                          setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                          typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                          background = createKeyDrawable(bgHex, theme)
+                          setOnClickListener {
+                              triggerFeedback(it, kind = 1)
+                              onClick()
+                          }
+                      }
+                  }
+
+                  fun addBtnRow(views: List<View>) {
+                      val r = LinearLayout(this).apply {
+                          orientation = LinearLayout.HORIZONTAL
+                          layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, rowH)
+                      }
+                      for (v in views) {
+                          r.addView(v, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                              setMargins(dp(3), dp(3), dp(3), dp(3))
+                          })
+                      }
+                      wrap.addView(r)
+                  }
+
+                  addBtnRow(listOf(
+                      editBtn("전체선택", theme.vowelKeyHex) {
+                          currentInputConnection?.performContextMenuAction(android.R.id.selectAll)
+                      },
+                      editBtn("복사", theme.vowelKeyHex) {
+                          currentInputConnection?.performContextMenuAction(android.R.id.copy)
+                          syncClipboardNow()
+                      },
+                      editBtn("잘라내기", theme.vowelKeyHex) {
+                          currentInputConnection?.performContextMenuAction(android.R.id.cut)
+                          syncClipboardNow()
+                      },
+                      editBtn("붙여넣기", theme.vowelKeyHex) {
+                          val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                          val txt = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+                          if (!txt.isNullOrEmpty()) commitDirectText(txt)
+                      }
+                  ))
+
+                  addBtnRow(listOf(
+                      editBtn("⇤ 맨앞") { sendDownUpKeyEvents(KeyEvent.KEYCODE_MOVE_HOME) },
+                      editBtn("▲ 위로") { sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_UP) },
+                      editBtn("⇥ 맨뒤") { sendDownUpKeyEvents(KeyEvent.KEYCODE_MOVE_END) }
+                  ))
+
+                  addBtnRow(listOf(
+                      editBtn("◀ 왼쪽") { sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT) },
+                      editBtn("▼ 아래") { sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_DOWN) },
+                      editBtn("▶ 오른쪽") { sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT) }
+                  ))
+
+                  return wrap
+              }
+
+              private fun buildPanelFooterBar(theme: ThemeSpec): LinearLayout {
+                  return buildRow(listOf(
+                      KeySpec("⌨️ 자판으로 돌아가기", "", KeyType.RETURN_BOARD, weight = 2.6f),
+                      KeySpec("간격", "", KeyType.SPACE, weight = 1.6f),
+                      KeySpec("⌫", "", KeyType.BACKSPACE, weight = 1.0f),
+                      KeySpec(resolveEnterLabel(), "", KeyType.ENTER, weight = 1.1f)
+                  ), dp(14).coerceAtLeast(46), theme)
               }
 
               private fun resolveEnterLabel(): String {
@@ -1077,6 +2295,7 @@ jobs:
               private fun buildRow(
                   keys: List<KeySpec>,
                   heightDp: Int,
+                  theme: ThemeSpec,
                   horizontalPaddingDp: Int = 0
               ): LinearLayout {
                   return LinearLayout(this).apply {
@@ -1089,42 +2308,46 @@ jobs:
                           setPadding(dp(horizontalPaddingDp), 0, dp(horizontalPaddingDp), 0)
                       }
                       for (spec in keys) {
-                          addView(createKeyView(spec))
+                          addView(createKeyView(spec, theme))
                       }
                   }
               }
 
-              private fun createKeyView(spec: KeySpec): View {
+              private fun createKeyView(spec: KeySpec, theme: ThemeSpec): View {
                   val baseColor = when (spec.type) {
-                      KeyType.CONSONANT -> "#2B2D31"
-                      KeyType.VOWEL -> "#323746"
-                      KeyType.NUMBER -> "#232529"
-                      KeyType.ENTER -> "#4752C4"
-                      KeyType.MODE_LANG -> "#2E3440"
-                      KeyType.SHIFT -> if (isEngShifted) "#4752C4" else "#222428"
-                      else -> "#222428"
+                      KeyType.CONSONANT -> theme.consonantKeyHex
+                      KeyType.VOWEL -> theme.vowelKeyHex
+                      KeyType.NUMBER -> theme.numKeyHex
+                      KeyType.ENTER, KeyType.RETURN_BOARD -> theme.accentKeyHex
+                      KeyType.SHIFT -> if (isShifted) theme.accentKeyHex else theme.funcKeyHex
+                      else -> theme.funcKeyHex
                   }
-                  val pressedColor = "#4E5058"
 
                   val container = FrameLayout(this).apply {
                       layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, spec.weight).apply {
                           setMargins(dp(2), dp(2), dp(2), dp(2))
                       }
-                      background = createKeyDrawable(baseColor)
+                      background = createKeyDrawable(baseColor, theme)
                       isClickable = true
                       isHapticFeedbackEnabled = true
                   }
 
+                  val scale = prefs.fontScalePercent / 100f
+                  val baseSp = when (spec.type) {
+                      KeyType.NUMBER -> 15.5f
+                      KeyType.CONSONANT, KeyType.VOWEL -> 21f
+                      KeyType.MODE_LANG, KeyType.RETURN_BOARD -> 13f
+                      KeyType.SPACE -> 13f
+                      else -> 14.5f
+                  } * scale
+
+                  val isAccentBg = (spec.type == KeyType.ENTER || spec.type == KeyType.RETURN_BOARD ||
+                      (spec.type == KeyType.SHIFT && isShifted))
+
                   val mainText = TextView(this).apply {
                       text = spec.label
-                      setTextColor(Color.parseColor("#F2F3F5"))
-                      val textSizeSp = when (spec.type) {
-                          KeyType.NUMBER -> 15f
-                          KeyType.CONSONANT, KeyType.VOWEL -> 21f
-                          KeyType.MODE_LANG -> 13.5f
-                          else -> 14.5f
-                      }
-                      setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
+                      setTextColor(if (isAccentBg) Color.WHITE else Color.parseColor(theme.textPrimaryHex))
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, baseSp)
                       typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                       gravity = Gravity.CENTER
                   }
@@ -1136,8 +2359,8 @@ jobs:
                   if (spec.sub.isNotEmpty()) {
                       val subText = TextView(this).apply {
                           text = spec.sub
-                          setTextColor(Color.parseColor("#8E9297"))
-                          setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+                          setTextColor(Color.parseColor(theme.textSubHex))
+                          setTextSize(TypedValue.COMPLEX_UNIT_SP, (9.5f * scale).coerceAtMost(12f))
                           gravity = Gravity.TOP or Gravity.END
                           setPadding(0, dp(2), dp(4), 0)
                       }
@@ -1147,29 +2370,139 @@ jobs:
                       ))
                   }
 
-                  val isModifierKey = spec.type != KeyType.CONSONANT &&
-                      spec.type != KeyType.VOWEL &&
-                      spec.type != KeyType.NUMBER
+                  val soundKind = when (spec.type) {
+                      KeyType.BACKSPACE -> 2
+                      KeyType.CONSONANT, KeyType.VOWEL, KeyType.NUMBER -> 0
+                      else -> 1
+                  }
+
+                  var downX = 0f
+                  var downY = 0f
+                  var lastCursorX = 0f
+                  var spaceSlid = false
+                  var longPressed = false
+                  var forceCommitted = false
+
+                  val longPressRunnable = Runnable {
+                      if (!forceCommitted && spec.longPressText.isNotEmpty()) {
+                          longPressed = true
+                          triggerFeedback(container, kind = 1)
+                          showPreviewBubble(container, spec.longPressText, theme)
+                          if (spec.longPressText.length == 1 && currentMode == Mode.HANGUL &&
+                              ("ㅃㅉㄸㄲㅆㅑㅕㅛㅠㅐㅒㅔㅖ".contains(spec.longPressText[0]))
+                          ) {
+                              automata.inputHangul(spec.longPressText[0], currentInputConnection, forceDirectChar = true)
+                          } else {
+                              automata.finishComposing(currentInputConnection)
+                              commitDirectText(spec.longPressText)
+                          }
+                      }
+                  }
 
                   container.setOnTouchListener { v, event ->
-                      when (event.action) {
+                      when (event.actionMasked) {
                           MotionEvent.ACTION_DOWN -> {
-                              v.background = createKeyDrawable(pressedColor)
-                              triggerFeedback(v, isModifierKey)
+                              // 반대쪽 엄지가 아직 누르고 있던 이전 글자가 있으면 순서 뒤바뀜 방지를 위해 먼저 확정
+                              activeTouchCommit?.invoke()
+
+                              downX = event.rawX
+                              downY = event.rawY
+                              lastCursorX = event.rawX
+                              spaceSlid = false
+                              longPressed = false
+                              forceCommitted = false
+
+                              v.background = createKeyDrawable(theme.pressedKeyHex, theme)
+                              triggerFeedback(v, soundKind)
+
+                              if (prefs.showKeyPreview && (spec.type == KeyType.CONSONANT || spec.type == KeyType.VOWEL || spec.type == KeyType.NUMBER)) {
+                                  showPreviewBubble(v, spec.label, theme)
+                              }
+
                               if (spec.type == KeyType.BACKSPACE) {
                                   isBackspaceHeld = true
+                                  backspaceTickCount = 0
                                   performBackspace()
-                                  handler.postDelayed(backspaceRepeatRunnable, 330L)
+                                  handler.postDelayed(backspaceRepeatRunnable, 310L)
+                              } else {
+                                  if (spec.longPressText.isNotEmpty()) {
+                                      handler.postDelayed(longPressRunnable, 285L)
+                                  }
+                                  if (spec.type == KeyType.CONSONANT || spec.type == KeyType.VOWEL || spec.type == KeyType.NUMBER) {
+                                      activeTouchCommit = {
+                                          if (!forceCommitted && !longPressed) {
+                                              forceCommitted = true
+                                              handler.removeCallbacks(longPressRunnable)
+                                              v.background = createKeyDrawable(baseColor, theme)
+                                              handleKeyPress(spec)
+                                          }
+                                      }
+                                  }
                               }
                               true
                           }
-                          MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                              v.background = createKeyDrawable(baseColor)
+
+                          MotionEvent.ACTION_MOVE -> {
+                              if (spec.type == KeyType.SPACE && prefs.spaceCursorMove) {
+                                  val dx = event.rawX - lastCursorX
+                                  val stepPx = dp(11).toFloat()
+                                  if (abs(dx) >= stepPx) {
+                                      handler.removeCallbacks(longPressRunnable)
+                                      if (!spaceSlid) {
+                                          spaceSlid = true
+                                          automata.finishComposing(currentInputConnection)
+                                      }
+                                      val steps = (dx / stepPx).toInt()
+                                      if (steps != 0) {
+                                          val code = if (steps > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+                                          repeat(abs(steps).coerceAtMost(6)) {
+                                              sendDownUpKeyEvents(code)
+                                          }
+                                          lastCursorX += steps * stepPx
+                                          v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                      }
+                                  }
+                              } else if (abs(event.rawX - downX) > dp(44) || abs(event.rawY - downY) > dp(52)) {
+                                  handler.removeCallbacks(longPressRunnable)
+                              }
+                              true
+                          }
+
+                          MotionEvent.ACTION_UP -> {
+                              handler.removeCallbacks(longPressRunnable)
+                              activeTouchCommit = null
+                              hidePreviewBubble()
+                              v.background = createKeyDrawable(baseColor, theme)
+
                               if (spec.type == KeyType.BACKSPACE) {
                                   isBackspaceHeld = false
                                   handler.removeCallbacks(backspaceRepeatRunnable)
-                              } else if (event.action == MotionEvent.ACTION_UP) {
-                                  handleKeyPress(spec)
+                              } else if (!forceCommitted && !longPressed && !(spec.type == KeyType.SPACE && spaceSlid)) {
+                                  val dy = event.rawY - downY
+                                  val adx = abs(event.rawX - downX)
+                                  if (currentMode == Mode.HANGUL && prefs.swipeDownTwin &&
+                                      spec.swipeDownChar != null && dy >= dp(17) && dy > adx * 1.1f
+                                  ) {
+                                      automata.inputHangul(spec.swipeDownChar, currentInputConnection, forceDirectChar = true)
+                                  } else if (currentMode == Mode.HANGUL &&
+                                      spec.swipeUpChar != null && dy <= -dp(17) && abs(dy) > adx * 1.1f
+                                  ) {
+                                      automata.inputHangul(spec.swipeUpChar, currentInputConnection, forceDirectChar = true)
+                                  } else {
+                                      handleKeyPress(spec)
+                                  }
+                              }
+                              true
+                          }
+
+                          MotionEvent.ACTION_CANCEL -> {
+                              handler.removeCallbacks(longPressRunnable)
+                              activeTouchCommit = null
+                              hidePreviewBubble()
+                              v.background = createKeyDrawable(baseColor, theme)
+                              if (spec.type == KeyType.BACKSPACE) {
+                                  isBackspaceHeld = false
+                                  handler.removeCallbacks(backspaceRepeatRunnable)
                               }
                               true
                           }
@@ -1180,20 +2513,46 @@ jobs:
                   return container
               }
 
-              // 갤럭시 자체 진동 기본값 + 애플 키보드 타건음 동시 실행
-              private fun triggerFeedback(view: View, isModifier: Boolean) {
-                  val prefs = getSharedPreferences("simple_qwerty_prefs", Context.MODE_PRIVATE)
-                  val soundEnabled = prefs.getBoolean("sound_enabled", true)
-                  val soundVolume = prefs.getFloat("sound_volume", 0.85f)
-                  val vibMode = prefs.getInt("vib_mode", 0)
+              private fun showPreviewBubble(anchor: View, text: String, theme: ThemeSpec) {
+                  val bubble = previewBubble ?: return
+                  val frame = outerFrame ?: return
+                  try {
+                      val anchorLoc = IntArray(2)
+                      val frameLoc = IntArray(2)
+                      anchor.getLocationInWindow(anchorLoc)
+                      frame.getLocationInWindow(frameLoc)
 
-                  if (soundEnabled) {
-                      soundEngine?.playKeyClick(isModifier, soundVolume)
+                      val relX = anchorLoc[0] - frameLoc[0] + (anchor.width - dp(54)) / 2
+                      val relY = (anchorLoc[1] - frameLoc[1] - dp(60)).coerceAtLeast(dp(2))
+
+                      bubble.text = text
+                      bubble.setTextColor(Color.parseColor(theme.textPrimaryHex))
+                      bubble.background = GradientDrawable().apply {
+                          setColor(Color.parseColor(if (theme.isLight) "#FFFFFF" else "#383B44"))
+                          cornerRadius = dp(10).toFloat()
+                          setStroke(dp(1), Color.parseColor(theme.accentKeyHex))
+                      }
+                      bubble.translationX = relX.toFloat()
+                      bubble.translationY = relY.toFloat()
+                      bubble.visibility = View.VISIBLE
+                  } catch (_: Exception) {
                   }
+              }
 
-                  when (vibMode) {
+              private fun hidePreviewBubble() {
+                  previewBubble?.visibility = View.GONE
+              }
+
+              private fun triggerFeedback(view: View, kind: Int) {
+                  soundEngine?.play(
+                      packIdx = prefs.soundPack,
+                      kind = kind,
+                      volumePercent = prefs.soundVolumePercent,
+                      respectSilentMode = prefs.respectSilentMode
+                  )
+
+                  when (prefs.vibMode) {
                       0 -> {
-                          // 갤럭시(One UI) 시스템 기본 키보드 진동 설정값 그대로 사용
                           val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                               HapticFeedbackConstants.KEYBOARD_PRESS
                           } else {
@@ -1202,27 +2561,28 @@ jobs:
                           view.performHapticFeedback(constant)
                       }
                       1 -> {
-                          // 시스템 터치 진동이 꺼져 있어도 강제 작동하는 선명한 햅틱 진동
-                          view.performHapticFeedback(
-                              HapticFeedbackConstants.KEYBOARD_TAP,
-                              HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
-                          )
+                          val dur = prefs.customVibMs.toLong()
                           try {
-                              val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                  vibrator?.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
-                              } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                  vibrator?.vibrate(VibrationEffect.createOneShot(14L, VibrationEffect.DEFAULT_AMPLITUDE))
+                              val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                  (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
                               } else {
                                   @Suppress("DEPRECATION")
-                                  vibrator?.vibrate(14L)
+                                  getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                              }
+                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                  vibrator?.vibrate(VibrationEffect.createOneShot(dur, VibrationEffect.DEFAULT_AMPLITUDE))
+                              } else {
+                                  @Suppress("DEPRECATION")
+                                  vibrator?.vibrate(dur)
                               }
                           } catch (_: Exception) {
+                              view.performHapticFeedback(
+                                  HapticFeedbackConstants.KEYBOARD_TAP,
+                                  HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
+                              )
                           }
                       }
-                      else -> {
-                          // 진동 끔
-                      }
+                      else -> {}
                   }
               }
 
@@ -1233,22 +2593,42 @@ jobs:
                       KeyType.CONSONANT, KeyType.VOWEL -> {
                           if (currentMode == Mode.HANGUL) {
                               automata.inputHangul(spec.label[0], ic)
+                              if (prefs.hangulLayout == 2 && isShifted) {
+                                  isShifted = false
+                                  renderKeyboard()
+                              }
                           } else {
                               automata.finishComposing(ic)
-                              ic.commitText(spec.label, 1)
-                              if (currentMode == Mode.ENGLISH && isEngShifted) {
-                                  isEngShifted = false
+                              commitDirectText(spec.label)
+                              if (currentMode == Mode.ENGLISH && isShifted) {
+                                  isShifted = false
                                   renderKeyboard()
                               }
                           }
                       }
                       KeyType.NUMBER, KeyType.FUNCTION -> {
                           automata.finishComposing(ic)
-                          ic.commitText(spec.label, 1)
+                          commitDirectText(spec.label)
                       }
                       KeyType.SPACE -> {
                           automata.finishComposing(ic)
-                          ic.commitText(" ", 1)
+                          if (prefs.expandShortcuts && tryExpandShortcut(ic)) {
+                              lastSpaceTapMs = 0L
+                              return
+                          }
+                          val now = System.currentTimeMillis()
+                          if (prefs.doubleSpacePeriod && now - lastSpaceTapMs <= 320L) {
+                              val before = ic.getTextBeforeCursor(2, 0)?.toString() ?: ""
+                              if (before.length == 2 && before[1] == ' ' && before[0].isLetterOrDigit()) {
+                                  lastInternalEditMs = now
+                                  ic.deleteSurroundingText(1, 0)
+                                  ic.commitText(". ", 1)
+                                  lastSpaceTapMs = 0L
+                                  return
+                              }
+                          }
+                          commitDirectText(" ")
+                          lastSpaceTapMs = now
                       }
                       KeyType.ENTER -> {
                           automata.finishComposing(ic)
@@ -1265,30 +2645,58 @@ jobs:
                               )
                           ) {
                               if (!ic.performEditorAction(actionId)) {
-                                  ic.commitText("\n", 1)
+                                  commitDirectText("\n")
                               }
                           } else {
-                              ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-                              ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+                              sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
                           }
                       }
                       KeyType.SHIFT -> {
-                          isEngShifted = !isEngShifted
+                          isShifted = !isShifted
                           renderKeyboard()
                       }
                       KeyType.MODE_LANG -> {
-                          automata.finishComposing(ic)
-                          currentMode = if (currentMode == Mode.HANGUL) Mode.ENGLISH else Mode.HANGUL
-                          renderKeyboard()
+                          toggleHangulEnglish()
                       }
                       KeyType.MODE_SYMBOL -> {
                           automata.finishComposing(ic)
-                          currentMode = if (currentMode == Mode.SYMBOL) Mode.HANGUL else Mode.SYMBOL
+                          isShifted = false
+                          currentMode = if (currentMode == Mode.SYMBOL) lastTextMode else Mode.SYMBOL
                           renderKeyboard()
                       }
-                      KeyType.BACKSPACE -> {
+                      KeyType.RETURN_BOARD -> {
+                          currentMode = lastTextMode
+                          renderKeyboard()
                       }
+                      KeyType.BACKSPACE -> {}
                   }
+              }
+
+              private fun toggleHangulEnglish() {
+                  automata.finishComposing(currentInputConnection)
+                  isShifted = false
+                  currentMode = if (currentMode == Mode.HANGUL) Mode.ENGLISH else Mode.HANGUL
+                  lastTextMode = currentMode
+                  renderKeyboard()
+              }
+
+              private fun tryExpandShortcut(ic: android.view.inputmethod.InputConnection): Boolean {
+                  val before = ic.getTextBeforeCursor(24, 0)?.toString() ?: return false
+                  if (before.isEmpty()) return false
+                  val token = before.takeLastWhile { !it.isWhitespace() }
+                  if (token.isEmpty()) return false
+
+                  val match = prefs.getPhrases().firstOrNull { it.shortcut.isNotEmpty() && it.shortcut == token } ?: return false
+                  lastInternalEditMs = System.currentTimeMillis()
+                  ic.deleteSurroundingText(token.length, 0)
+                  ic.commitText(match.content + " ", 1)
+                  return true
+              }
+
+              private fun commitDirectText(text: String) {
+                  val ic = currentInputConnection ?: return
+                  lastInternalEditMs = System.currentTimeMillis()
+                  ic.commitText(text, 1)
               }
 
               private fun performBackspace() {
@@ -1296,14 +2704,33 @@ jobs:
                   if (currentMode == Mode.HANGUL) {
                       automata.handleBackspace(ic)
                   } else {
-                      ic.deleteSurroundingText(1, 0)
+                      lastInternalEditMs = System.currentTimeMillis()
+                      val sel = ic.getSelectedText(0)
+                      if (!sel.isNullOrEmpty()) {
+                          ic.commitText("", 1)
+                      } else {
+                          ic.deleteSurroundingText(1, 0)
+                      }
                   }
               }
 
-              private fun createKeyDrawable(hexColor: String): GradientDrawable {
+              private fun openSettingsActivity() {
+                  try {
+                      val intent = Intent(this, MainActivity::class.java).apply {
+                          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      }
+                      startActivity(intent)
+                  } catch (_: Exception) {
+                  }
+              }
+
+              private fun createKeyDrawable(hexColor: String, theme: ThemeSpec): GradientDrawable {
                   return GradientDrawable().apply {
                       setColor(Color.parseColor(hexColor))
                       cornerRadius = dp(6).toFloat()
+                      if (prefs.showKeyBorder) {
+                          setStroke(dp(1), Color.parseColor(theme.borderHex))
+                      }
                   }
               }
 
@@ -1316,24 +2743,28 @@ jobs:
               }
 
               private enum class KeyType {
-                  CONSONANT, VOWEL, NUMBER, FUNCTION, SPACE, BACKSPACE, ENTER, SHIFT, MODE_LANG, MODE_SYMBOL
+                  CONSONANT, VOWEL, NUMBER, FUNCTION, SPACE, BACKSPACE, ENTER, SHIFT, MODE_LANG, MODE_SYMBOL, RETURN_BOARD
               }
 
               private data class KeySpec(
                   val label: String,
                   val sub: String,
                   val type: KeyType,
-                  val weight: Float = 1f
+                  val weight: Float = 1f,
+                  val swipeDownChar: Char? = null,
+                  val swipeUpChar: Char? = null,
+                  val longPressText: String = ""
               )
           }
           """)
 
-          # 9. MainActivity.kt (원터치 설정 및 문자 인증번호 권한 안내 + 타건 테스트 창)
+          # 10. MainActivity.kt (대기업 수준 올인원 설정 & 상용구 관리 스튜디오)
           write_file("app/src/main/java/com/vega/simpleqwerty/MainActivity.kt", r"""
           package com.vega.simpleqwerty
 
           import android.Manifest
           import android.app.Activity
+          import android.app.AlertDialog
           import android.content.Context
           import android.content.Intent
           import android.content.pm.PackageManager
@@ -1344,153 +2775,522 @@ jobs:
           import android.provider.Settings
           import android.util.TypedValue
           import android.view.Gravity
+          import android.view.View
           import android.view.inputmethod.InputMethodManager
           import android.widget.Button
           import android.widget.EditText
           import android.widget.LinearLayout
           import android.widget.ScrollView
+          import android.widget.SeekBar
+          import android.widget.Switch
           import android.widget.TextView
           import android.widget.Toast
 
           class MainActivity : Activity() {
 
+              private lateinit var prefs: KeyboardPrefs
+              private lateinit var contentRoot: LinearLayout
+              private var statusSummaryTv: TextView? = null
+
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
+                  prefs = KeyboardPrefs(this)
 
-                  val scroll = ScrollView(this).apply {
-                      setBackgroundColor(Color.parseColor("#18191C"))
-                  }
-
-                  val root = LinearLayout(this).apply {
+                  val outer = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      setPadding(dp(20), dp(36), dp(20), dp(36))
+                      setBackgroundColor(Color.parseColor("#141518"))
                   }
 
-                  val title = TextView(this).apply {
-                      text = "VEGA 심플쿼티 7열 키보드"
-                      setTextColor(Color.parseColor("#F2F3F5"))
-                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+                  // 상단 고정 헤더 + 실시간 라이브 타건 테스트 창
+                  val topHeader = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setBackgroundColor(Color.parseColor("#1E2025"))
+                      setPadding(dp(18), dp(20), dp(18), dp(14))
+                  }
+
+                  val appTitle = TextView(this).apply {
+                      text = "VEGA 심플쿼티 Pro 설정"
+                      setTextColor(Color.parseColor("#F3F4F6"))
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
                       typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                   }
 
-                  val subtitle = TextView(this).apply {
-                      text = "애플 타건음 · 갤럭시 순정 진동 · 문자 인증번호 자동 인식 탑재"
-                      setTextColor(Color.parseColor("#949BA4"))
-                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                      setPadding(0, dp(6), 0, dp(20))
+                  statusSummaryTv = TextView(this).apply {
+                      setTextColor(Color.parseColor("#9CA3AF"))
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                      setPadding(0, dp(4), 0, dp(10))
                   }
 
-                  val btnStep1 = createButton("1단계: 시스템 설정에서 '베가 심플쿼티' 켜기", "#4752C4") {
-                      startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
-                  }
-
-                  val btnStep2 = createButton("2단계: 기본 키보드를 '베가 심플쿼티'로 변경", "#4752C4") {
-                      val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                      imm.showInputMethodPicker()
-                  }
-
-                  val btnStep3 = createButton("3단계: 문자(SMS) 인증번호 자동 인식 권한 켜기", "#2563EB") {
-                      if (checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED &&
-                          checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
-                      ) {
-                          Toast.makeText(this, "이미 문자 인증번호 자동 인식 권한이 켜져 있습니다!", Toast.LENGTH_SHORT).show()
-                      } else {
-                          requestPermissions(
-                              arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS),
-                              1001
-                          )
-                      }
-                  }
-
-                  val prefs = getSharedPreferences("simple_qwerty_prefs", Context.MODE_PRIVATE)
-                  val heightBtn = Button(this)
-                  fun refreshHeightBtn() {
-                      val cur = prefs.getInt("key_height_dp", 54)
-                      val label = when (cur) {
-                          50 -> "키보드 높이: 낮게 (50dp) - 터치하여 변경"
-                          54 -> "키보드 높이: 기본 (54dp) - 터치하여 변경"
-                          58 -> "키보드 높이: 크게 (58dp) - 터치하여 변경"
-                          else -> "키보드 높이: 아주 크게 (62dp) - 터치하여 변경"
-                      }
-                      heightBtn.text = label
-                  }
-                  heightBtn.apply {
-                      isAllCaps = false
-                      setTextColor(Color.WHITE)
+                  val liveTestInput = EditText(this).apply {
+                      hint = "⌨️ 여기를 눌러 바꾼 테마·타건음·키높이를 실시간 테스트하세요!"
+                      setHintTextColor(Color.parseColor("#808692"))
+                      setTextColor(Color.parseColor("#F9FAFB"))
                       setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                      maxLines = 2
+                      setPadding(dp(12), dp(10), dp(12), dp(10))
                       background = GradientDrawable().apply {
-                          setColor(Color.parseColor("#2B2D31"))
+                          setColor(Color.parseColor("#2A2D35"))
                           cornerRadius = dp(8).toFloat()
-                          setStroke(dp(1), Color.parseColor("#3F4147"))
-                      }
-                      refreshHeightBtn()
-                      setOnClickListener {
-                          val cur = prefs.getInt("key_height_dp", 54)
-                          val next = when (cur) {
-                              50 -> 54
-                              54 -> 58
-                              58 -> 62
-                              else -> 50
-                          }
-                          prefs.edit().putInt("key_height_dp", next).apply()
-                          refreshHeightBtn()
-                          Toast.makeText(this@MainActivity, "키보드 높이가 변경되었습니다. 키보드를 다시 열면 적용됩니다.", Toast.LENGTH_SHORT).show()
-                      }
-                  }
-
-                  val testInput = EditText(this).apply {
-                      hint = "여기를 눌러 심플쿼티 7열 자판, 애플 타건음, 한/영 키를 바로 테스트하세요..."
-                      setHintTextColor(Color.parseColor("#80848E"))
-                      setTextColor(Color.parseColor("#F2F3F5"))
-                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                      gravity = Gravity.TOP or Gravity.START
-                      minLines = 4
-                      setPadding(dp(14), dp(14), dp(14), dp(14))
-                      background = GradientDrawable().apply {
-                          setColor(Color.parseColor("#2B2D31"))
-                          cornerRadius = dp(10).toFloat()
                           setStroke(dp(1), Color.parseColor("#4752C4"))
                       }
                   }
 
-                  val tipBox = TextView(this).apply {
-                      text = "💡 갤럭시 문자 권한 참고사항\n" +
-                          "직접 설치한 APK에서 3단계 문자 권한이 막혀 있다면, 휴대폰 [설정 → 애플리케이션 → 베가 심플쿼티 → 우측 상단 점 3개(⋮) → 제한된 설정 허용]을 한 번 눌러주시면 문자 도착 즉시 키보드 상단에 인증번호 자동 입력 버튼이 뜹니다."
-                      setTextColor(Color.parseColor("#B5BAC1"))
-                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                      setPadding(dp(12), dp(12), dp(12), dp(12))
-                      background = GradientDrawable().apply {
-                          setColor(Color.parseColor("#222428"))
-                          cornerRadius = dp(8).toFloat()
-                      }
+                  topHeader.addView(appTitle)
+                  topHeader.addView(statusSummaryTv)
+                  topHeader.addView(liveTestInput)
+
+                  val scroll = ScrollView(this).apply {
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          0,
+                          1f
+                      )
                   }
 
-                  root.addView(title)
-                  root.addView(subtitle)
-                  root.addView(btnStep1, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply { bottomMargin = dp(10) })
-                  root.addView(btnStep2, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply { bottomMargin = dp(10) })
-                  root.addView(btnStep3, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply { bottomMargin = dp(12) })
-                  root.addView(heightBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)).apply { bottomMargin = dp(18) })
-                  root.addView(testInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(16) })
-                  root.addView(tipBox)
+                  contentRoot = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(16), dp(14), dp(16), dp(36))
+                  }
+                  scroll.addView(contentRoot)
 
-                  scroll.addView(root)
-                  setContentView(scroll)
+                  outer.addView(topHeader)
+                  outer.addView(scroll)
+                  setContentView(outer)
+
+                  rebuildSettingsUI()
               }
 
-              private fun createButton(label: String, colorHex: String, onClick: () -> Unit): Button {
+              override fun onResume() {
+                  super.onResume()
+                  refreshActivationStatus()
+              }
+
+              private fun refreshActivationStatus() {
+                  val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                  val enabled = imm.enabledInputMethodList.any { it.packageName == packageName }
+                  val defaultIme = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD) ?: ""
+                  val selected = defaultIme.contains(packageName)
+                  val smsGranted = checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
+
+                  val eBadge = if (enabled) "✅ 키보드 켜짐" else "⚠️ 1단계 필요"
+                  val sBadge = if (selected) "✅ 기본 키보드 적용됨" else "⚠️ 2단계 선택 필요"
+                  val mBadge = if (smsGranted) "✅ 인증번호 자동인식 켜짐" else "📩 문자권한 선택가능"
+                  statusSummaryTv?.text = "$eBadge  ·  $sBadge  ·  $mBadge"
+              }
+
+              private fun rebuildSettingsUI() {
+                  contentRoot.removeAllViews()
+                  refreshActivationStatus()
+
+                  // 섹션 0: 빠른 초기 활성화
+                  val setupCard = createCard("🚀 빠른 초기 설정 (최초 1회)")
+                  setupCard.addView(createActionBtn("1단계: 시스템 키보드 목록에서 '베가 심플쿼티 Pro' 켜기", "#4752C4") {
+                      startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+                  })
+                  setupCard.addView(createActionBtn("2단계: 현재 기본 키보드로 전환하기", "#4752C4") {
+                      val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                      imm.showInputMethodPicker()
+                  })
+                  setupCard.addView(createActionBtn("3단계: 문자(SMS) 인증번호 자동인식 권한 허용", "#2563EB") {
+                      if (checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED &&
+                          checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
+                      ) {
+                          Toast.makeText(this, "이미 문자 자동인식 권한이 허용되어 있습니다.", Toast.LENGTH_SHORT).show()
+                      } else {
+                          requestPermissions(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS), 2001)
+                      }
+                  })
+                  contentRoot.addView(setupCard)
+
+                  // 섹션 1: 한글 자판 배열 & 오토마타 설정
+                  val layoutCard = createCard("⌨️ 한글 자판 배열 & 단모음 입력 엔진")
+                  layoutCard.addView(createChoiceRow(
+                      title = "한글 자판 종류",
+                      options = listOf("베가 7열 심플쿼티", "8열 단모음", "10열 표준 두벌식"),
+                      selectedIdx = prefs.hangulLayout
+                  ) {
+                      prefs.hangulLayout = it
+                      rebuildSettingsUI()
+                  })
+                  layoutCard.addView(createChoiceRow(
+                      title = "자음충돌 방지 ('학교 → 하꾜' 오타 방지)",
+                      options = listOf("끄기", "스마트 방지(추천)", "강력 방지"),
+                      selectedIdx = prefs.antiCollisionMode
+                  ) {
+                      prefs.antiCollisionMode = it
+                      rebuildSettingsUI()
+                  })
+                  layoutCard.addView(createChoiceRow(
+                      title = "키 길게 누르기 동작",
+                      options = listOf("보조기호 입력(!@#)", "쌍자음·복합모음", "사용 안 함"),
+                      selectedIdx = prefs.longPressMode
+                  ) {
+                      prefs.longPressMode = it
+                      rebuildSettingsUI()
+                  })
+                  layoutCard.addView(createSwitchRow(
+                      title = "아래로 밀어(스와이프) 쌍자음·이중모음 즉시 입력",
+                      desc = "키를 살짝 아래로 쓸어내리면 연타 대기 없이 ㄲ·ㄸ·ㅃ·ㅆ·ㅉ / ㅑ·ㅕ·ㅛ·ㅠ 입력",
+                      checked = prefs.swipeDownTwin
+                  ) { prefs.swipeDownTwin = it })
+                  layoutCard.addView(createSliderRow(
+                      title = "두 번 탭(쌍자음·이중모음) 인식 시간",
+                      unit = "ms",
+                      minVal = 200,
+                      maxVal = 500,
+                      curVal = prefs.doubleTapMs
+                  ) { prefs.doubleTapMs = it })
+                  layoutCard.addView(createSwitchRow(
+                      title = "백스페이스 자소 단위 단계별 삭제",
+                      desc = "켜면 '닭 → 달 → 다 → ㄷ' 순서로 정밀하게 지워집니다.",
+                      checked = prefs.jasoBackspace
+                  ) { prefs.jasoBackspace = it })
+                  contentRoot.addView(layoutCard)
+
+                  // 섹션 2: 테마 & 외관 디자인 커스텀
+                  val themeCard = createCard("🎨 테마 & 키보드 외관 커스터마이징")
+                  themeCard.addView(createChoiceRow(
+                      title = "프리미엄 키보드 테마 (6종)",
+                      options = KeyboardPrefs.THEMES.map { it.name },
+                      selectedIdx = prefs.themeId
+                  ) {
+                      prefs.themeId = it
+                      rebuildSettingsUI()
+                  })
+                  themeCard.addView(createSliderRow(
+                      title = "키보드 세로 키 높이",
+                      unit = "dp",
+                      minVal = 44,
+                      maxVal = 66,
+                      curVal = prefs.keyHeightDp
+                  ) { prefs.keyHeightDp = it })
+                  themeCard.addView(createSliderRow(
+                      title = "자판 글자 크기 비율",
+                      unit = "%",
+                      minVal = 85,
+                      maxVal = 125,
+                      curVal = prefs.fontScalePercent
+                  ) { prefs.fontScalePercent = it })
+                  themeCard.addView(createSliderRow(
+                      title = "하단 여백 높이 (내비게이션 바 간격)",
+                      unit = "dp",
+                      minVal = 0,
+                      maxVal = 36,
+                      curVal = prefs.bottomMarginDp
+                  ) { prefs.bottomMarginDp = it })
+                  themeCard.addView(createSwitchRow("상단 숫자열(1~0) 항상 표시", "숫자 키를 길게 누르면 !@#$ 기호가 입력됩니다.", prefs.showNumberRow) { prefs.showNumberRow = it })
+                  themeCard.addView(createSwitchRow("상단 스마트 툴바 표시", "상용구·클립보드·이모지·편집·테마 빠른 버튼 표시", prefs.showToolbar) { prefs.showToolbar = it })
+                  themeCard.addView(createSwitchRow("터치 시 키 미리보기 말풍선 표시", "누른 글자를 키 위쪽에 크게 띄워 오타를 줄입니다.", prefs.showKeyPreview) { prefs.showKeyPreview = it })
+                  themeCard.addView(createSwitchRow("영문 자판에 한글 각인 함께 표시", "비밀번호를 한글 자판 위치로 칠 때 매우 편리합니다.", prefs.showHangulOnEnglish) { prefs.showHangulOnEnglish = it })
+                  themeCard.addView(createSwitchRow("보조기호·쌍자음 힌트 각인 표시", "키 우측 상단에 작은 보조 문자를 표시합니다.", prefs.showSubLabel) { prefs.showSubLabel = it })
+                  themeCard.addView(createSwitchRow("키 테두리 윤곽선 입체 표시", "끄면 깔끔한 플랫 스타일 자판이 됩니다.", prefs.showKeyBorder) { prefs.showKeyBorder = it })
+                  contentRoot.addView(themeCard)
+
+                  // 섹션 3: 사운드팩 & 갤럭시 진동 제어
+                  val soundCard = createCard("🔊 타건음 사운드팩 & 갤럭시 햅틱 진동")
+                  soundCard.addView(createChoiceRow(
+                      title = "키보드 타건음 종류",
+                      options = KeyboardPrefs.SOUND_NAMES,
+                      selectedIdx = prefs.soundPack
+                  ) {
+                      prefs.soundPack = it
+                      rebuildSettingsUI()
+                  })
+                  soundCard.addView(createSliderRow(
+                      title = "타건음 음량 크기",
+                      unit = "%",
+                      minVal = 10,
+                      maxVal = 100,
+                      curVal = prefs.soundVolumePercent
+                  ) { prefs.soundVolumePercent = it })
+                  soundCard.addView(createSwitchRow(
+                      title = "휴대폰 진동·무음 모드일 때 타건음 자동 끄기",
+                      desc = "공공장소에서 벨소리를 진동/무음으로 바꾸면 키보드 소리도 자동으로 꺼집니다.",
+                      checked = prefs.respectSilentMode
+                  ) { prefs.respectSilentMode = it })
+                  soundCard.addView(createChoiceRow(
+                      title = "터치 진동(햅틱) 방식",
+                      options = listOf("갤럭시 시스템 기본값", "커스텀 세기 직접조절", "진동 끔"),
+                      selectedIdx = prefs.vibMode
+                  ) {
+                      prefs.vibMode = it
+                      rebuildSettingsUI()
+                  })
+                  if (prefs.vibMode == 1) {
+                      soundCard.addView(createSliderRow(
+                          title = "커스텀 진동 세기 (길이)",
+                          unit = "ms",
+                          minVal = 1,
+                          maxVal = 40,
+                          curVal = prefs.customVibMs
+                      ) { prefs.customVibMs = it })
+                  }
+                  contentRoot.addView(soundCard)
+
+                  // 섹션 4: 스마트 편의 & 호환성
+                  val smartCard = createCard("⚡ 대기업 스마트 편의 & 호환성 기능")
+                  smartCard.addView(createSwitchRow("스페이스바 좌우 드래그 커서 이동", "스페이스바를 좌우로 밀어 글자 사이로 커서를 정밀하게 옮깁니다.", prefs.spaceCursorMove) { prefs.spaceCursorMove = it })
+                  smartCard.addView(createSwitchRow("스페이스바 두 번 연속 탭 마침표(. ) 입력", "빠르게 두 번 누르면 마침표와 공백이 입력됩니다.", prefs.doubleSpacePeriod) { prefs.doubleSpacePeriod = it })
+                  smartCard.addView(createSwitchRow("비밀번호·이메일·주소창 영문 자동 전환", "영문 입력이 필요한 칸에서 자동으로 영문으로 바뀌고 일반 창에서 한글로 복귀합니다.", prefs.autoEnglishPassword) { prefs.autoEnglishPassword = it })
+                  smartCard.addView(createSwitchRow("전화번호·숫자칸 전용 대형 숫자패드 자동 전환", "숫자 전용 입력칸에서 큼직한 3×4 숫자 키패드를 띄웁니다.", prefs.autoNumberPad) { prefs.autoNumberPad = it })
+                  smartCard.addView(createSwitchRow("상용구 단축어 스페이스바 자동 변환", "단축어(예: ㄱㅅ) 입력 후 스페이스바를 누르면 전체 문구로 즉시 변환됩니다.", prefs.expandShortcuts) { prefs.expandShortcuts = it })
+                  smartCard.addView(createSwitchRow("문자(SMS)·클립보드 인증번호 자동 감지 바", "인증 문자가 오면 키보드 상단에 원터치 입력 버튼을 띄웁니다.", prefs.smsOtpAutoDetect) { prefs.smsOtpAutoDetect = it })
+                  contentRoot.addView(smartCard)
+
+                  // 섹션 5: 상용구(자주 쓰는 문구) 관리
+                  val phraseCard = createCard("📌 상용구 & 단축어 관리")
+                  phraseCard.addView(createActionBtn("+ 새 상용구 추가하기", "#2563EB") {
+                      showPhraseDialog(null)
+                  })
+                  for (item in prefs.getPhrases()) {
+                      val row = LinearLayout(this).apply {
+                          orientation = LinearLayout.HORIZONTAL
+                          gravity = Gravity.CENTER_VERTICAL
+                          setPadding(dp(10), dp(10), dp(10), dp(10))
+                          background = GradientDrawable().apply {
+                              setColor(Color.parseColor("#262930"))
+                              cornerRadius = dp(8).toFloat()
+                          }
+                          setOnClickListener { showPhraseDialog(item) }
+                      }
+                      val labelTv = TextView(this).apply {
+                          val prefix = if (item.shortcut.isNotEmpty()) "[단축어: ${item.shortcut}]  " else ""
+                          text = prefix + item.content
+                          setTextColor(Color.parseColor("#E5E7EB"))
+                          setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                          maxLines = 2
+                      }
+                      val delTv = TextView(this).apply {
+                          text = "삭제"
+                          setTextColor(Color.parseColor("#F87171"))
+                          setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                          setPadding(dp(10), dp(4), dp(4), dp(4))
+                          setOnClickListener {
+                              val updated = prefs.getPhrases().filterNot { it.id == item.id }
+                              prefs.savePhrases(updated)
+                              rebuildSettingsUI()
+                          }
+                      }
+                      row.addView(labelTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                      row.addView(delTv)
+                      phraseCard.addView(row, LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ).apply { topMargin = dp(6) })
+                  }
+                  contentRoot.addView(phraseCard)
+
+                  // 섹션 6: 설정 초기화 및 안내
+                  val resetCard = createCard("🛠️ 데이터 관리 및 권한 도움말")
+                  val tipTv = TextView(this).apply {
+                      text = "• 갤럭시 보안 정책상 직접 설치한 APK에서 3단계 문자 권한이 비활성화되어 보이면, 휴대폰 [설정 → 애플리케이션 → 베가 심플쿼티 Pro → 우측 상단 점 3개(⋮) → 제한된 설정 허용]을 한 번 켜주시면 즉시 활성화됩니다."
+                      setTextColor(Color.parseColor("#9CA3AF"))
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                      setPadding(0, 0, 0, dp(10))
+                  }
+                  resetCard.addView(tipTv)
+                  resetCard.addView(createActionBtn("모든 설정 기본값으로 초기화 (상용구·클립보드 유지)", "#374151") {
+                      prefs.resetSettingsOnly()
+                      rebuildSettingsUI()
+                      Toast.makeText(this, "설정이 기본값으로 초기화되었습니다.", Toast.LENGTH_SHORT).show()
+                  })
+                  contentRoot.addView(resetCard)
+              }
+
+              private fun showPhraseDialog(existing: PhraseItem?) {
+                  val box = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(20), dp(16), dp(20), dp(8))
+                  }
+                  val shortcutInput = EditText(this).apply {
+                      hint = "단축어 (선택사항, 예: ㄱㅈ 또는 @주소)"
+                      setText(existing?.shortcut ?: "")
+                      singleLine = true
+                  }
+                  val contentInput = EditText(this).apply {
+                      hint = "입력될 상용구 전체 내용을 적으세요"
+                      setText(existing?.content ?: "")
+                      minLines = 3
+                  }
+                  box.addView(shortcutInput)
+                  box.addView(contentInput, LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT,
+                      LinearLayout.LayoutParams.WRAP_CONTENT
+                  ).apply { topMargin = dp(10) })
+
+                  AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                      .setTitle(if (existing == null) "새 상용구 추가" else "상용구 수정")
+                      .setView(box)
+                      .setPositiveButton("저장") { _, _ ->
+                          val body = contentInput.text?.toString()?.trim() ?: ""
+                          val shortKey = shortcutInput.text?.toString()?.trim() ?: ""
+                          if (body.isNotEmpty()) {
+                              val list = prefs.getPhrases().toMutableList()
+                              if (existing != null) {
+                                  val idx = list.indexOfFirst { it.id == existing.id }
+                                  if (idx >= 0) list[idx] = PhraseItem(existing.id, shortKey, body)
+                              } else {
+                                  list.add(0, PhraseItem(System.currentTimeMillis(), shortKey, body))
+                              }
+                              prefs.savePhrases(list)
+                              rebuildSettingsUI()
+                          }
+                      }
+                      .setNegativeButton("취소", null)
+                      .show()
+              }
+
+              private fun createCard(sectionTitle: String): LinearLayout {
+                  return LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(16), dp(16), dp(16), dp(16))
+                      background = GradientDrawable().apply {
+                          setColor(Color.parseColor("#1D1F24"))
+                          cornerRadius = dp(12).toFloat()
+                          setStroke(dp(1), Color.parseColor("#2D3039"))
+                      }
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ).apply { bottomMargin = dp(14) }
+
+                      val header = TextView(this@MainActivity).apply {
+                          text = sectionTitle
+                          setTextColor(Color.parseColor("#F3F4F6"))
+                          setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+                          typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                          setPadding(0, 0, 0, dp(10))
+                      }
+                      addView(header)
+                  }
+              }
+
+              private fun createActionBtn(label: String, bgHex: String, onClick: () -> Unit): Button {
                   return Button(this).apply {
                       text = label
                       isAllCaps = false
                       setTextColor(Color.WHITE)
-                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                       typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                       background = GradientDrawable().apply {
-                          setColor(Color.parseColor(colorHex))
+                          setColor(Color.parseColor(bgHex))
                           cornerRadius = dp(8).toFloat()
                       }
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          dp(44)
+                      ).apply { bottomMargin = dp(8) }
                       setOnClickListener { onClick() }
                   }
+              }
+
+              private fun createSwitchRow(title: String, desc: String, checked: Boolean, onToggle: (Boolean) -> Unit): View {
+                  val row = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(0, dp(8), 0, dp(8))
+                  }
+                  val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  val tView = TextView(this).apply {
+                      text = title
+                      setTextColor(Color.parseColor("#E5E7EB"))
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                  }
+                  val dView = TextView(this).apply {
+                      text = desc
+                      setTextColor(Color.parseColor("#9CA3AF"))
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                  }
+                  textCol.addView(tView)
+                  textCol.addView(dView)
+
+                  val sw = Switch(this).apply {
+                      isChecked = checked
+                      setOnCheckedChangeListener { _, isChecked -> onToggle(isChecked) }
+                  }
+                  row.addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(8) })
+                  row.addView(sw)
+                  return row
+              }
+
+              private fun createSliderRow(title: String, unit: String, minVal: Int, maxVal: Int, curVal: Int, onChange: (Int) -> Unit): View {
+                  val wrap = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(0, dp(8), 0, dp(8))
+                  }
+                  val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                  val tView = TextView(this).apply {
+                      text = title
+                      setTextColor(Color.parseColor("#E5E7EB"))
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                  }
+                  val valView = TextView(this).apply {
+                      text = "$curVal $unit"
+                      setTextColor(Color.parseColor("#60A5FA"))
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                      typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                  }
+                  top.addView(tView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                  top.addView(valView)
+
+                  val seek = SeekBar(this).apply {
+                      max = maxVal - minVal
+                      progress = (curVal - minVal).coerceIn(0, maxVal - minVal)
+                      setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                          override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                              val v = progress + minVal
+                              valView.text = "$v $unit"
+                              if (fromUser) onChange(v)
+                          }
+                          override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                          override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+                      })
+                  }
+                  wrap.addView(top)
+                  wrap.addView(seek)
+                  return wrap
+              }
+
+              private fun createChoiceRow(title: String, options: List<String>, selectedIdx: Int, onSelect: (Int) -> Unit): View {
+                  val wrap = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(0, dp(6), 0, dp(10))
+                  }
+                  val tView = TextView(this).apply {
+                      text = title
+                      setTextColor(Color.parseColor("#E5E7EB"))
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                      setPadding(0, 0, 0, dp(6))
+                  }
+                  wrap.addView(tView)
+
+                  for (chunk in options.withIndex().chunked(3)) {
+                      val r = LinearLayout(this).apply {
+                          orientation = LinearLayout.HORIZONTAL
+                          layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)).apply {
+                              bottomMargin = dp(5)
+                          }
+                      }
+                      for ((idx, label) in chunk) {
+                          val active = (idx == selectedIdx)
+                          val chip = TextView(this).apply {
+                              text = label
+                              gravity = Gravity.CENTER
+                              setTextColor(if (active) Color.WHITE else Color.parseColor("#D1D5DB"))
+                              setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                              background = GradientDrawable().apply {
+                                  setColor(Color.parseColor(if (active) "#4752C4" else "#282B33"))
+                                  cornerRadius = dp(7).toFloat()
+                              }
+                              setOnClickListener { onSelect(idx) }
+                          }
+                          r.addView(chip, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                              setMargins(dp(2), 0, dp(2), 0)
+                          })
+                      }
+                      wrap.addView(r)
+                  }
+                  return wrap
               }
 
               private fun dp(value: Int): Int {
@@ -1514,7 +3314,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build APK
+      - name: Build Pro APK
         run: |
           gradle assembleDebug --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk VegaSimpleQwerty.apk
@@ -1522,13 +3322,13 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VegaSimpleQwerty-APK
+          name: VegaSimpleQwerty-Pro-APK
           path: VegaSimpleQwerty.apk
 
       - name: Publish Direct Download APK to Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: "베가 심플쿼티 APK (휴대폰에서 바로 다운로드)"
-          body: "아래 Assets에서 **VegaSimpleQwerty.apk**를 누르면 압축 해제 없이 휴대폰에 바로 설치됩니다."
+          name: "베가 심플쿼티 Pro v3.0 APK (휴대폰에서 바로 다운로드)"
+          body: "아래 Assets에서 **VegaSimpleQwerty.apk**를 누르면 압축 해제 없이 휴대폰에 바로 설치·업데이트됩니다."
           files: VegaSimpleQwerty.apk
