@@ -13,18 +13,23 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
+      - name: Set up JDK 17 (v5 Node 24 Ready)
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
 
       - name: Generate Pro Keyboard Android Project
-        shell: python
         run: |
+          python3 - << 'PYEOF'
           import pathlib
+          import textwrap
 
           def write_file(path, content):
               p = pathlib.Path(path)
               p.parent.mkdir(parents=True, exist_ok=True)
-              p.write_text(content.strip() + "\n", encoding="utf-8")
+              cleaned = textwrap.dedent(content).strip() + "\n"
+              p.write_text(cleaned, encoding="utf-8")
 
           # 1. settings.gradle
           write_file("settings.gradle", r"""
@@ -46,7 +51,14 @@ jobs:
           include ':app'
           """)
 
-          # 2. root build.gradle
+          # 2. gradle.properties
+          write_file("gradle.properties", r"""
+          org.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8
+          org.gradle.daemon=false
+          kotlin.daemon.jvmargs=-Xmx2048m
+          """)
+
+          # 3. root build.gradle
           write_file("build.gradle", r"""
           plugins {
               id 'com.android.application' version '8.5.2' apply false
@@ -54,7 +66,7 @@ jobs:
           }
           """)
 
-          # 3. app/build.gradle
+          # 4. app/build.gradle
           write_file("app/build.gradle", r"""
           plugins {
               id 'com.android.application'
@@ -69,8 +81,8 @@ jobs:
                   applicationId "com.vega.simpleqwerty"
                   minSdk 24
                   targetSdk 34
-                  versionCode 3
-                  versionName "3.0.0-PRO"
+                  versionCode 4
+                  versionName "3.1.0-PRO"
               }
 
               buildTypes {
@@ -91,7 +103,7 @@ jobs:
           }
           """)
 
-          # 4. AndroidManifest.xml
+          # 5. AndroidManifest.xml
           write_file("app/src/main/AndroidManifest.xml", r"""
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -100,8 +112,11 @@ jobs:
               <uses-permission android:name="android.permission.RECEIVE_SMS" />
               <uses-permission android:name="android.permission.READ_SMS" />
 
+              <uses-feature android:name="android.hardware.telephony" android:required="false" />
+
               <application
                   android:allowBackup="true"
+                  android:icon="@drawable/ic_launcher"
                   android:label="베가 심플쿼티 Pro"
                   android:supportsRtl="true"
                   android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
@@ -133,7 +148,27 @@ jobs:
           </manifest>
           """)
 
-          # 5. res/xml/method.xml
+          # 6. res/drawable/ic_launcher.xml (전용 앱 아이콘)
+          write_file("app/src/main/res/drawable/ic_launcher.xml", r"""
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#4752C4"
+                  android:pathData="M0,0h108v108h-108z" />
+              <path
+                  android:fillColor="#1E2028"
+                  android:pathData="M16,26h76v56h-76z" />
+              <path
+                  android:fillColor="#F2F3F5"
+                  android:pathData="M22,33h12v10h-12zM38,33h12v10h-12zM54,33h12v10h-12zM72,33h14v10h-14zM22,47h12v10h-12zM38,47h12v10h-12zM54,47h12v10h-12zM72,47h14v10h-14zM28,62h52v10h-52z" />
+          </vector>
+          """)
+
+          # 7. res/xml/method.xml
           write_file("app/src/main/res/xml/method.xml", r"""
           <?xml version="1.0" encoding="utf-8"?>
           <input-method xmlns:android="http://schemas.android.com/apk/res/android"
@@ -149,7 +184,7 @@ jobs:
           </input-method>
           """)
 
-          # 6. KeyboardPrefs.kt (전체 설정, 테마 6종, 사운드팩 5종, 상용구, 클립보드 통합 관리)
+          # 8. KeyboardPrefs.kt
           write_file("app/src/main/java/com/vega/simpleqwerty/KeyboardPrefs.kt", r"""
           package com.vega.simpleqwerty
 
@@ -245,13 +280,10 @@ jobs:
                   )
               }
 
-              // 1. 자판 배열 및 오토마타 설정
-              // 0: 베가 7열 심플쿼티, 1: 8열 단모음, 2: 10열 표준 두벌식
               var hangulLayout: Int
                   get() = prefs.getInt("hangul_layout", 0)
                   set(v) = prefs.edit().putInt("hangul_layout", v).apply()
 
-              // 자음충돌(학교->하꾜) 방지 모드 -> 0: 끄기, 1: 스마트 방지(추천), 2: 강력 방지(초성만 더블탭 허용)
               var antiCollisionMode: Int
                   get() = prefs.getInt("anti_collision_mode", 1)
                   set(v) = prefs.edit().putInt("anti_collision_mode", v).apply()
@@ -264,7 +296,6 @@ jobs:
                   get() = prefs.getBoolean("swipe_down_twin", true)
                   set(v) = prefs.edit().putBoolean("swipe_down_twin", v).apply()
 
-              // 길게 누르기 모드 -> 0: 보조기호 입력(!@#), 1: 쌍자음·복합모음 입력, 2: 끄기
               var longPressMode: Int
                   get() = prefs.getInt("long_press_mode", 0)
                   set(v) = prefs.edit().putInt("long_press_mode", v).apply()
@@ -273,7 +304,6 @@ jobs:
                   get() = prefs.getBoolean("jaso_backspace", true)
                   set(v) = prefs.edit().putBoolean("jaso_backspace", v).apply()
 
-              // 2. 테마 및 디자인 설정
               var themeId: Int
                   get() = prefs.getInt("theme_id", 0)
                   set(v) = prefs.edit().putInt("theme_id", v.coerceIn(0, THEMES.lastIndex)).apply()
@@ -316,13 +346,10 @@ jobs:
                   get() = prefs.getInt("bottom_margin_dp", 8)
                   set(v) = prefs.edit().putInt("bottom_margin_dp", v.coerceIn(0, 36)).apply()
 
-              // 0: 전체화면, 1: 왼쪽 한손모드, 2: 오른쪽 한손모드
               var oneHandMode: Int
                   get() = prefs.getInt("one_hand_mode", 0)
                   set(v) = prefs.edit().putInt("one_hand_mode", v.coerceIn(0, 2)).apply()
 
-              // 3. 사운드 및 진동 설정
-              // 0~4: 사운드팩, 5: 무음
               var soundPack: Int
                   get() = prefs.getInt("sound_pack", 0)
                   set(v) = prefs.edit().putInt("sound_pack", v.coerceIn(0, 5)).apply()
@@ -335,7 +362,6 @@ jobs:
                   get() = prefs.getBoolean("respect_silent_mode", true)
                   set(v) = prefs.edit().putBoolean("respect_silent_mode", v).apply()
 
-              // 0: 갤럭시 기본 시스템 진동, 1: 커스텀 진동 세기, 2: 진동 끔
               var vibMode: Int
                   get() = prefs.getInt("vib_mode", 0)
                   set(v) = prefs.edit().putInt("vib_mode", v.coerceIn(0, 2)).apply()
@@ -344,7 +370,6 @@ jobs:
                   get() = prefs.getInt("custom_vib_ms", 14)
                   set(v) = prefs.edit().putInt("custom_vib_ms", v.coerceIn(1, 45)).apply()
 
-              // 4. 스마트 편의 및 호환성
               var spaceCursorMove: Boolean
                   get() = prefs.getBoolean("space_cursor_move", true)
                   set(v) = prefs.edit().putBoolean("space_cursor_move", v).apply()
@@ -369,7 +394,6 @@ jobs:
                   get() = prefs.getBoolean("sms_otp_auto", true)
                   set(v) = prefs.edit().putBoolean("sms_otp_auto", v).apply()
 
-              // 5. 상용구(자주 쓰는 문구 & 단축어) 저장소
               fun getPhrases(): List<PhraseItem> {
                   val raw = prefs.getString("phrases_json", null)
                   if (raw == null) {
@@ -412,7 +436,6 @@ jobs:
                   prefs.edit().putString("phrases_json", arr.toString()).apply()
               }
 
-              // 6. 클립보드 히스토리 저장소 (최대 20개 + 핀 고정)
               fun getClips(): List<ClipItem> {
                   val raw = prefs.getString("clips_json", null) ?: return emptyList()
                   val list = mutableListOf<ClipItem>()
@@ -487,7 +510,7 @@ jobs:
           }
           """)
 
-          # 7. SoundEngine.kt (5종 프리미엄 타건음 신디사이저 + 매너모드 자동 감지)
+          # 9. SoundEngine.kt
           write_file("app/src/main/java/com/vega/simpleqwerty/SoundEngine.kt", r"""
           package com.vega.simpleqwerty
 
@@ -504,11 +527,10 @@ jobs:
           import kotlin.math.sin
           import kotlin.random.Random
 
-          class SoundEngine(private val context: Context) {
+          class SoundEngine(context: Context) {
 
               private val soundPool: SoundPool
               private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-              // [packIdx][0=일반키, 1=기능키, 2=백스페이스]
               private val soundIds = Array(5) { IntArray(3) }
 
               init {
@@ -525,7 +547,7 @@ jobs:
                   try {
                       for (pack in 0..4) {
                           for (kind in 0..2) {
-                              val file = File(context.cacheDir, "vega_snd_v3_${pack}_${kind}.wav")
+                              val file = File(context.cacheDir, "vega_snd_v31_${pack}_${kind}.wav")
                               if (!file.exists() || file.length() < 100L) {
                                   writeWavFile(file, synthesizeSound(pack, kind))
                               }
@@ -556,12 +578,11 @@ jobs:
                   }
               }
 
-              // kind -> 0: 일반 문자키, 1: 스페이스/기능키, 2: 백스페이스
               private fun synthesizeSound(pack: Int, kind: Int): ShortArray {
                   val sampleRate = 44100
                   val durationSec = when (pack) {
-                      1 -> 0.032 // 기계식 흑축(도각)
-                      4 -> 0.036 // 타자기
+                      1 -> 0.032
+                      4 -> 0.036
                       else -> 0.025
                   }
                   val numSamples = (sampleRate * durationSec).toInt()
@@ -575,7 +596,6 @@ jobs:
                       val t = i.toDouble() / sampleRate
                       val raw: Double = when (pack) {
                           0 -> {
-                              // 0: 애플 iOS 클래식 우드 타건음 (단단하고 맑은 '톡/촥')
                               val fStart = when (kind) { 0 -> 1350.0; 1 -> 940.0; else -> 780.0 }
                               val fEnd = when (kind) { 0 -> 340.0; 1 -> 220.0; else -> 195.0 }
                               val p = (t / 0.009).coerceAtMost(1.0)
@@ -587,7 +607,6 @@ jobs:
                               (sin(phase1) * 0.78 + sin(phase2) * 0.24) * env + click
                           }
                           1 -> {
-                              // 1: 기계식 도각 흑축/적축 (묵직하고 정갈한 커스텀 윤활 스위치 '도각')
                               val fStart = when (kind) { 0 -> 580.0; 1 -> 420.0; else -> 480.0 }
                               val fEnd = when (kind) { 0 -> 165.0; 1 -> 125.0; else -> 140.0 }
                               val p = (t / 0.012).coerceAtMost(1.0)
@@ -599,7 +618,6 @@ jobs:
                               (sin(phase1) * 0.85 + sin(phase2) * 0.30) * env + thock
                           }
                           2 -> {
-                              // 2: 기계식 경쾌 청축 (또렷한 스냅 클릭 사운드)
                               val fStart = when (kind) { 0 -> 2250.0; 1 -> 1650.0; else -> 1850.0 }
                               val fEnd = when (kind) { 0 -> 540.0; 1 -> 380.0; else -> 420.0 }
                               val p = (t / 0.006).coerceAtMost(1.0)
@@ -611,7 +629,6 @@ jobs:
                               (sin(phase1) * 0.65 + sin(phase2) * 0.32) * env + snap
                           }
                           3 -> {
-                              // 3: 갤럭시 소프트 물방울 탭 (부드럽고 정숙한 원형 톤)
                               val fStart = when (kind) { 0 -> 680.0; 1 -> 520.0; else -> 460.0 }
                               val fEnd = when (kind) { 0 -> 960.0; 1 -> 640.0; else -> 360.0 }
                               val p = (t / 0.014).coerceAtMost(1.0)
@@ -621,7 +638,6 @@ jobs:
                               sin(phase1) * 0.72 * env
                           }
                           else -> {
-                              // 4: 레트로 타자기 (금속 해머 타격감)
                               val fStart = when (kind) { 0 -> 1750.0; 1 -> 1150.0; else -> 1350.0 }
                               val fEnd = 290.0
                               val p = (t / 0.008).coerceAtMost(1.0)
@@ -645,18 +661,18 @@ jobs:
                   val byteRate = sampleRate * 2
 
                   val buffer = ByteBuffer.allocate(44 + byteDataSize).order(ByteOrder.LITTLE_ENDIAN)
-                  buffer.put("RIFF".toByteArray())
+                  buffer.put("RIFF".toByteArray(Charsets.US_ASCII))
                   buffer.putInt(totalDataLen)
-                  buffer.put("WAVE".toByteArray())
-                  buffer.put("fmt ".toByteArray())
+                  buffer.put("WAVE".toByteArray(Charsets.US_ASCII))
+                  buffer.put("fmt ".toByteArray(Charsets.US_ASCII))
                   buffer.putInt(16)
-                  buffer.putShort(1)
-                  buffer.putShort(1)
+                  buffer.putShort(1.toShort())
+                  buffer.putShort(1.toShort())
                   buffer.putInt(sampleRate)
                   buffer.putInt(byteRate)
-                  buffer.putShort(2)
-                  buffer.putShort(16)
-                  buffer.put("data".toByteArray())
+                  buffer.putShort(2.toShort())
+                  buffer.putShort(16.toShort())
+                  buffer.put("data".toByteArray(Charsets.US_ASCII))
                   buffer.putInt(byteDataSize)
 
                   for (s in samples) {
@@ -667,7 +683,7 @@ jobs:
           }
           """)
 
-          # 8. HangulAutomata.kt (베가 심플쿼티 + 단모음 + 두벌식 + 자음충돌 방지 + 스와이프/자소분해)
+          # 10. HangulAutomata.kt
           write_file("app/src/main/java/com/vega/simpleqwerty/HangulAutomata.kt", r"""
           package com.vega.simpleqwerty
 
@@ -692,8 +708,8 @@ jobs:
               }
 
               var doubleTapThresholdMs: Long = 340L
-              var antiCollisionMode: Int = 1 // 0: 끄기, 1: 스마트 방지, 2: 강력 방지
-              var enableDoubleTap: Boolean = true // 표준 10열 두벌식에서는 false로 동작
+              var antiCollisionMode: Int = 1
+              var enableDoubleTap: Boolean = true
               var jasoBackspace: Boolean = true
 
               private var cho = -1
@@ -745,14 +761,12 @@ jobs:
                   val choIdx = CHO.indexOf(c)
                   if (choIdx < 0) return
 
-                  // 1. 아무것도 조합 중이지 않을 때 -> 초성 진입
                   if (cho == -1 && jung == -1) {
                       cho = choIdx
                       updateComposing(ic)
                       return
                   }
 
-                  // 2. 초성만 있는 상태
                   if (cho != -1 && jung == -1) {
                       if (isDoubleTap) {
                           val twin = toTwinConsonant(CHO[cho])
@@ -770,7 +784,6 @@ jobs:
                       return
                   }
 
-                  // 3. 모음만 단독 입력된 상태
                   if (cho == -1 && jung != -1) {
                       commitCurrent(ic)
                       cho = choIdx
@@ -780,14 +793,12 @@ jobs:
                       return
                   }
 
-                  // 4. 초성 + 중성 상태 (받침이 아직 없을 때)
                   if (jong == 0) {
                       val jongIdx = JONG.indexOf(c)
                       if (jongIdx > 0) {
                           jong = jongIdx
                           updateComposing(ic)
                       } else {
-                          // ㅃ, ㄸ, ㅉ 등 받침 불가 자음은 즉시 다음 음절 초성으로 진입
                           commitCurrent(ic)
                           cho = choIdx
                           jung = -1
@@ -797,7 +808,6 @@ jobs:
                       return
                   }
 
-                  // 5. 초성 + 중성 + 종성까지 차 있는 상태 (단모음 자음충돌 제어 핵심 구간)
                   val allowJongTwin = when (antiCollisionMode) {
                       0 -> isDoubleTap
                       1 -> isDoubleTap && (elapsed <= (doubleTapThresholdMs * 0.56).toLong().coerceAtLeast(155L))
@@ -831,7 +841,6 @@ jobs:
                       }
                   }
 
-                  // 겹받침 조합 (ㄹ+ㄱ=ㄺ 등, 같은 자음이 아닐 때)
                   val combinedJong = combineJong(JONG[jong], c)
                   if (combinedJong != null) {
                       jong = JONG.indexOf(combinedJong)
@@ -850,7 +859,6 @@ jobs:
                   val jungIdx = JUNG.indexOf(v)
                   if (jungIdx < 0) return
 
-                  // 1. 받침이 있는 상태에서 모음이 들어오면 연음 법칙으로 다음 글자 초성 이동
                   if (cho != -1 && jung != -1 && jong != 0) {
                       val split = splitJong(JONG[jong])
                       val nextChoChar = if (split != null) {
@@ -870,7 +878,6 @@ jobs:
                       return
                   }
 
-                  // 2. 중성이 이미 있는 상태
                   if (jung != -1) {
                       if (isDoubleTap) {
                           val doubleVowel = toDoubleVowel(JUNG[jung], v)
@@ -896,7 +903,6 @@ jobs:
                       return
                   }
 
-                  // 3. 초성만 있거나 빈 상태
                   jung = jungIdx
                   updateComposing(ic)
               }
@@ -1056,13 +1062,12 @@ jobs:
           }
           """)
 
-          # 9. SimpleQwertyService.kt (메인 엔터프라이즈 IME 서비스)
+          # 11. SimpleQwertyService.kt
           write_file("app/src/main/java/com/vega/simpleqwerty/SimpleQwertyService.kt", r"""
           package com.vega.simpleqwerty
 
           import android.Manifest
           import android.content.BroadcastReceiver
-          import android.content.ClipData
           import android.content.ClipboardManager
           import android.content.Context
           import android.content.Intent
@@ -1087,7 +1092,6 @@ jobs:
           import android.view.KeyEvent
           import android.view.MotionEvent
           import android.view.View
-          import android.view.ViewGroup
           import android.view.WindowInsets
           import android.view.inputmethod.EditorInfo
           import android.widget.FrameLayout
@@ -1126,8 +1130,6 @@ jobs:
               private var isBackspaceHeld = false
               private var backspaceTickCount = 0
               private var lastSpaceTapMs = 0L
-
-              // 양손 고속 타자 순서 꼬임 방지용 액티브 터치 상태
               private var activeTouchCommit: (() -> Unit)? = null
 
               private var detectedOtp: String? = null
@@ -1206,7 +1208,6 @@ jobs:
                   super.onDestroy()
               }
 
-              // 가로모드에서 화면 전체를 가리는 추출창 비활성화
               override fun onEvaluateFullscreenMode(): Boolean = false
 
               override fun onCreateInputView(): View {
@@ -1271,7 +1272,6 @@ jobs:
                       detectedOtp = null
                   }
 
-                  // 입력창 성격에 따른 자동 자판 라우팅 (전화번호/숫자패드, 비밀번호 영문 전환, 일반창 한글 복귀)
                   val inputType = info?.inputType ?: 0
                   val cls = inputType and InputType.TYPE_MASK_CLASS
                   val variation = inputType and InputType.TYPE_MASK_VARIATION
@@ -1310,7 +1310,6 @@ jobs:
                   super.onFinishInputView(finishingInput)
               }
 
-              // 웹뷰·크롬 주소창·메신저에서 조합 깨짐 없이 외부 커서 이동만 정확히 감지
               override fun onUpdateSelection(
                   oldSelStart: Int,
                   oldSelEnd: Int,
@@ -1354,7 +1353,7 @@ jobs:
               private fun syncSystemNavColor() {
                   try {
                       val bgColor = Color.parseColor(prefs.currentTheme().boardBgHex)
-                      window?.window?.navigationBarColor = bgColor
+                      getWindow()?.window?.navigationBarColor = bgColor
                   } catch (_: Exception) {
                   }
               }
@@ -1437,11 +1436,10 @@ jobs:
                   applyBoardPadding()
                   root.removeAllViews()
 
-                  // 1. 상단 스마트 바 (인증번호 배너 또는 만능 툴바)
                   if (prefs.showToolbar || detectedOtp != null) {
                       smartBarContainer = LinearLayout(this).apply {
                           orientation = LinearLayout.HORIZONTAL
-                          gravity = Gravity.CENTER_VERTICAL
+                          setGravity(Gravity.CENTER_VERTICAL)
                           layoutParams = LinearLayout.LayoutParams(
                               LinearLayout.LayoutParams.MATCH_PARENT,
                               dp(38)
@@ -1451,7 +1449,6 @@ jobs:
                       refreshSmartBar()
                   }
 
-                  // 2. 패널 모드일 때는 전용 패널 렌더링
                   when (currentMode) {
                       Mode.PANEL_PHRASE -> {
                           root.addView(buildPhrasePanel(theme))
@@ -1480,14 +1477,13 @@ jobs:
                       else -> {}
                   }
 
-                  // 3. 한손 조작 모드 래퍼 적용 (전체 / 좌측 쏠림 / 우측 쏠림)
                   val typingArea = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
                   }
 
                   val keyH = prefs.keyHeightDp
                   if (prefs.showNumberRow) {
-                      val numSyms = listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")")
+                      val numSyms = listOf("!", "@", "#", "${'$'}", "%", "^", "&", "*", "(", ")")
                       val nums = (1..9).map { it.toString() } + "0"
                       val specs = nums.mapIndexed { idx, n ->
                           KeySpec(
@@ -1517,15 +1513,13 @@ jobs:
                   } else {
                       val oneHandRow = LinearLayout(this).apply {
                           orientation = LinearLayout.HORIZONTAL
-                          gravity = Gravity.CENTER_VERTICAL
+                          setGravity(Gravity.CENTER_VERTICAL)
                       }
                       val sidePanel = buildOneHandSideControls(theme)
                       if (prefs.oneHandMode == 1) {
-                          // 왼쪽 한손 모드
                           oneHandRow.addView(typingArea, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.82f))
                           oneHandRow.addView(sidePanel, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.18f))
                       } else {
-                          // 오른쪽 한손 모드
                           oneHandRow.addView(sidePanel, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.18f))
                           oneHandRow.addView(typingArea, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.82f))
                       }
@@ -1539,7 +1533,7 @@ jobs:
               private fun buildOneHandSideControls(theme: ThemeSpec): LinearLayout {
                   return LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      gravity = Gravity.CENTER
+                      setGravity(Gravity.CENTER)
                       setPadding(dp(4), dp(8), dp(4), dp(8))
 
                       val expandBtn = createMiniActionBtn("⛶\n전체", theme) {
@@ -1585,7 +1579,7 @@ jobs:
                           gravity = Gravity.CENTER
                           background = GradientDrawable().apply {
                               setColor(Color.parseColor(theme.accentKeyHex))
-                              cornerRadius = dp(8).toFloat()
+                              setCornerRadius(dp(8).toFloat())
                           }
                           setOnClickListener {
                               triggerFeedback(it, kind = 1)
@@ -1627,7 +1621,7 @@ jobs:
                   }
                   val row = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
-                      gravity = Gravity.CENTER_VERTICAL
+                      setGravity(Gravity.CENTER_VERTICAL)
                   }
 
                   fun addChip(title: String, active: Boolean = false, action: () -> Unit) {
@@ -1640,7 +1634,7 @@ jobs:
                           setPadding(dp(11), 0, dp(11), 0)
                           background = GradientDrawable().apply {
                               setColor(Color.parseColor(if (active) theme.accentKeyHex else theme.toolbarBgHex))
-                              cornerRadius = dp(7).toFloat()
+                              setCornerRadius(dp(7).toFloat())
                           }
                           setOnClickListener {
                               triggerFeedback(it, kind = 1)
@@ -1727,7 +1721,6 @@ jobs:
                       val subDisplay = if (!showSub) "" else when (lpMode) {
                           0 -> if (symHint.isNotEmpty() && twinOrDouble.isNotEmpty()) "${twinOrDouble.take(1)}·$symHint"
                                else symHint.ifEmpty { twinOrDouble }
-                          1 -> twinOrDouble
                           else -> twinOrDouble
                       }
                       return KeySpec(
@@ -1742,7 +1735,6 @@ jobs:
 
                   when (prefs.hangulLayout) {
                       0 -> {
-                          // 0: 정통 베가 7열 3단 심플쿼티
                           val r1 = listOf(
                               makeKey("ㅂ", KeyType.CONSONANT, "ㅃ", "?"),
                               makeKey("ㅈ", KeyType.CONSONANT, "ㅉ", "!"),
@@ -1775,7 +1767,6 @@ jobs:
                           container.addView(buildRow(r3, heightDp, theme))
                       }
                       1 -> {
-                          // 1: 8열 단모음 배열 (ㅐ, ㅔ 별도 배치)
                           val r1 = listOf(
                               makeKey("ㅂ", KeyType.CONSONANT, "ㅃ", "?"),
                               makeKey("ㅈ", KeyType.CONSONANT, "ㅉ", "!"),
@@ -1800,7 +1791,7 @@ jobs:
                               makeKey("ㅋ", KeyType.CONSONANT, "", "&"),
                               makeKey("ㅌ", KeyType.CONSONANT, "", "*"),
                               makeKey("ㅊ", KeyType.CONSONANT, "", "%"),
-                              makeKey("ㅍ", KeyType.CONSONANT, "", "$"),
+                              makeKey("ㅍ", KeyType.CONSONANT, "", "${'$'}"),
                               makeKey("ㅡ", KeyType.VOWEL, "", "^"),
                               makeKey("ㅔ", KeyType.VOWEL, "ㅖ", "\\"),
                               KeySpec("⌫", "", KeyType.BACKSPACE, weight = 1.8f)
@@ -1810,7 +1801,6 @@ jobs:
                           container.addView(buildRow(r3, heightDp, theme))
                       }
                       else -> {
-                          // 2: 10열 표준 두벌식 쿼티
                           val r1Base = if (isShifted) listOf("ㅃ", "ㅉ", "ㄸ", "ㄲ", "ㅆ", "ㅛ", "ㅕ", "ㅑ", "ㅒ", "ㅖ")
                                        else listOf("ㅂ", "ㅈ", "ㄷ", "ㄱ", "ㅅ", "ㅛ", "ㅕ", "ㅑ", "ㅐ", "ㅔ")
                           val r1Twin = listOf("ㅃ", "ㅉ", "ㄸ", "ㄲ", "ㅆ", "", "", "", "ㅒ", "ㅖ")
@@ -1867,10 +1857,10 @@ jobs:
               }
 
               private fun buildSymbolBoard(container: LinearLayout, heightDp: Int, theme: ThemeSpec) {
-                  val r1 = if (!isShifted) listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")")
+                  val r1 = if (!isShifted) listOf("!", "@", "#", "${'$'}", "%", "^", "&", "*", "(", ")")
                            else listOf("~", "`", "|", "•", "√", "π", "÷", "×", "§", "∆")
                   val r2 = if (!isShifted) listOf("-", "_", "=", "+", "/", "?", "~", ":", ";", "\\")
-                           else listOf("₩", "€", "£", "¥", "$", "¢", "°", "±", "≠", "≈")
+                           else listOf("₩", "€", "£", "¥", "${'$'}", "¢", "°", "±", "≠", "≈")
                   val r3 = if (!isShifted) listOf("\"", "'", "<", ">", "[", "]", "{", "}")
                            else listOf("★", "☆", "♡", "♥", "※", "✓", "→", "←")
 
@@ -1934,7 +1924,6 @@ jobs:
                   return buildRow(specs, heightDp, theme)
               }
 
-              // 상용구 패널
               private fun buildPhrasePanel(theme: ThemeSpec): View {
                   val phrases = prefs.getPhrases()
                   val scroll = ScrollView(this).apply {
@@ -1950,7 +1939,7 @@ jobs:
 
                   val header = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
-                      gravity = Gravity.CENTER_VERTICAL
+                      setGravity(Gravity.CENTER_VERTICAL)
                       setPadding(dp(4), 0, dp(4), dp(6))
                   }
                   val title = TextView(this).apply {
@@ -1965,7 +1954,7 @@ jobs:
                       setPadding(dp(10), dp(4), dp(10), dp(4))
                       background = GradientDrawable().apply {
                           setColor(Color.parseColor(theme.accentKeyHex))
-                          cornerRadius = dp(6).toFloat()
+                          setCornerRadius(dp(6).toFloat())
                       }
                       setOnClickListener { openSettingsActivity() }
                   }
@@ -1976,7 +1965,7 @@ jobs:
                   for (item in phrases) {
                       val card = LinearLayout(this).apply {
                           orientation = LinearLayout.HORIZONTAL
-                          gravity = Gravity.CENTER_VERTICAL
+                          setGravity(Gravity.CENTER_VERTICAL)
                           setPadding(dp(12), dp(10), dp(12), dp(10))
                           background = createKeyDrawable(theme.consonantKeyHex, theme)
                           setOnClickListener {
@@ -1992,7 +1981,7 @@ jobs:
                               setPadding(dp(7), dp(2), dp(7), dp(2))
                               background = GradientDrawable().apply {
                                   setColor(Color.parseColor(theme.accentKeyHex))
-                                  cornerRadius = dp(5).toFloat()
+                                  setCornerRadius(dp(5).toFloat())
                               }
                           }
                           card.addView(badge, LinearLayout.LayoutParams(
@@ -2017,7 +2006,6 @@ jobs:
                   return scroll
               }
 
-              // 멀티 클립보드 패널 (핀 고정 및 삭제 지원)
               private fun buildClipboardPanel(theme: ThemeSpec): View {
                   val clips = prefs.getClips()
                   val scroll = ScrollView(this).apply {
@@ -2033,7 +2021,7 @@ jobs:
 
                   val header = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
-                      gravity = Gravity.CENTER_VERTICAL
+                      setGravity(Gravity.CENTER_VERTICAL)
                       setPadding(dp(4), 0, dp(4), dp(6))
                   }
                   val title = TextView(this).apply {
@@ -2061,7 +2049,7 @@ jobs:
                   for (clip in clips) {
                       val row = LinearLayout(this).apply {
                           orientation = LinearLayout.HORIZONTAL
-                          gravity = Gravity.CENTER_VERTICAL
+                          setGravity(Gravity.CENTER_VERTICAL)
                           setPadding(dp(10), dp(8), dp(8), dp(8))
                           background = createKeyDrawable(if (clip.pinned) theme.vowelKeyHex else theme.consonantKeyHex, theme)
                       }
@@ -2107,7 +2095,6 @@ jobs:
                   return scroll
               }
 
-              // 이모지 & 특수기호 4탭 팔레트
               private fun buildEmojiSymbolPanel(theme: ThemeSpec): View {
                   val wrap = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
@@ -2130,7 +2117,7 @@ jobs:
                           setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                           background = GradientDrawable().apply {
                               setColor(Color.parseColor(if (emojiTabIdx == idx) theme.accentKeyHex else theme.funcKeyHex))
-                              cornerRadius = dp(6).toFloat()
+                              setCornerRadius(dp(6).toFloat())
                           }
                           setOnClickListener {
                               emojiTabIdx = idx
@@ -2157,7 +2144,7 @@ jobs:
                       2 -> listOf(
                           "【", "】", "『", "』", "「", "」", "《", "》",
                           "〈", "〉", "〔", "〕", "“", "”", "‘", "’",
-                          "₩", "$", "€", "¥", "£", "%", "‰", "℃",
+                          "₩", "${'$'}", "€", "¥", "£", "%", "‰", "℃",
                           "℉", "㎡", "㎢", "㎝", "㎜", "㎏", "㎎", "ℓ"
                       )
                       else -> listOf(
@@ -2200,7 +2187,6 @@ jobs:
                   return wrap
               }
 
-              // 만능 커서 & 텍스트 편집 패드
               private fun buildEditControlPanel(theme: ThemeSpec): View {
                   val wrap = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
@@ -2276,7 +2262,7 @@ jobs:
                       KeySpec("간격", "", KeyType.SPACE, weight = 1.6f),
                       KeySpec("⌫", "", KeyType.BACKSPACE, weight = 1.0f),
                       KeySpec(resolveEnterLabel(), "", KeyType.ENTER, weight = 1.1f)
-                  ), dp(14).coerceAtLeast(46), theme)
+                  ), 46, theme)
               }
 
               private fun resolveEnterLabel(): String {
@@ -2402,7 +2388,6 @@ jobs:
                   container.setOnTouchListener { v, event ->
                       when (event.actionMasked) {
                           MotionEvent.ACTION_DOWN -> {
-                              // 반대쪽 엄지가 아직 누르고 있던 이전 글자가 있으면 순서 뒤바뀜 방지를 위해 먼저 확정
                               activeTouchCommit?.invoke()
 
                               downX = event.rawX
@@ -2480,14 +2465,16 @@ jobs:
                               } else if (!forceCommitted && !longPressed && !(spec.type == KeyType.SPACE && spaceSlid)) {
                                   val dy = event.rawY - downY
                                   val adx = abs(event.rawX - downX)
+                                  val sd = spec.swipeDownChar
+                                  val su = spec.swipeUpChar
                                   if (currentMode == Mode.HANGUL && prefs.swipeDownTwin &&
-                                      spec.swipeDownChar != null && dy >= dp(17) && dy > adx * 1.1f
+                                      sd != null && dy >= dp(17) && dy > adx * 1.1f
                                   ) {
-                                      automata.inputHangul(spec.swipeDownChar, currentInputConnection, forceDirectChar = true)
+                                      automata.inputHangul(sd, currentInputConnection, forceDirectChar = true)
                                   } else if (currentMode == Mode.HANGUL &&
-                                      spec.swipeUpChar != null && dy <= -dp(17) && abs(dy) > adx * 1.1f
+                                      su != null && dy <= -dp(17) && abs(dy) > adx * 1.1f
                                   ) {
-                                      automata.inputHangul(spec.swipeUpChar, currentInputConnection, forceDirectChar = true)
+                                      automata.inputHangul(su, currentInputConnection, forceDirectChar = true)
                                   } else {
                                       handleKeyPress(spec)
                                   }
@@ -2529,7 +2516,7 @@ jobs:
                       bubble.setTextColor(Color.parseColor(theme.textPrimaryHex))
                       bubble.background = GradientDrawable().apply {
                           setColor(Color.parseColor(if (theme.isLight) "#FFFFFF" else "#383B44"))
-                          cornerRadius = dp(10).toFloat()
+                          setCornerRadius(dp(10).toFloat())
                           setStroke(dp(1), Color.parseColor(theme.accentKeyHex))
                       }
                       bubble.translationX = relX.toFloat()
@@ -2727,7 +2714,7 @@ jobs:
               private fun createKeyDrawable(hexColor: String, theme: ThemeSpec): GradientDrawable {
                   return GradientDrawable().apply {
                       setColor(Color.parseColor(hexColor))
-                      cornerRadius = dp(6).toFloat()
+                      setCornerRadius(dp(6).toFloat())
                       if (prefs.showKeyBorder) {
                           setStroke(dp(1), Color.parseColor(theme.borderHex))
                       }
@@ -2758,7 +2745,7 @@ jobs:
           }
           """)
 
-          # 10. MainActivity.kt (대기업 수준 올인원 설정 & 상용구 관리 스튜디오)
+          # 12. MainActivity.kt (setSingleLine 및 모든 뷰 API 호환 교정 완료)
           write_file("app/src/main/java/com/vega/simpleqwerty/MainActivity.kt", r"""
           package com.vega.simpleqwerty
 
@@ -2801,7 +2788,6 @@ jobs:
                       setBackgroundColor(Color.parseColor("#141518"))
                   }
 
-                  // 상단 고정 헤더 + 실시간 라이브 타건 테스트 창
                   val topHeader = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
                       setBackgroundColor(Color.parseColor("#1E2025"))
@@ -2830,7 +2816,7 @@ jobs:
                       setPadding(dp(12), dp(10), dp(12), dp(10))
                       background = GradientDrawable().apply {
                           setColor(Color.parseColor("#2A2D35"))
-                          cornerRadius = dp(8).toFloat()
+                          setCornerRadius(dp(8).toFloat())
                           setStroke(dp(1), Color.parseColor("#4752C4"))
                       }
                   }
@@ -2882,7 +2868,6 @@ jobs:
                   contentRoot.removeAllViews()
                   refreshActivationStatus()
 
-                  // 섹션 0: 빠른 초기 활성화
                   val setupCard = createCard("🚀 빠른 초기 설정 (최초 1회)")
                   setupCard.addView(createActionBtn("1단계: 시스템 키보드 목록에서 '베가 심플쿼티 Pro' 켜기", "#4752C4") {
                       startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
@@ -2902,7 +2887,6 @@ jobs:
                   })
                   contentRoot.addView(setupCard)
 
-                  // 섹션 1: 한글 자판 배열 & 오토마타 설정
                   val layoutCard = createCard("⌨️ 한글 자판 배열 & 단모음 입력 엔진")
                   layoutCard.addView(createChoiceRow(
                       title = "한글 자판 종류",
@@ -2947,7 +2931,6 @@ jobs:
                   ) { prefs.jasoBackspace = it })
                   contentRoot.addView(layoutCard)
 
-                  // 섹션 2: 테마 & 외관 디자인 커스텀
                   val themeCard = createCard("🎨 테마 & 키보드 외관 커스터마이징")
                   themeCard.addView(createChoiceRow(
                       title = "프리미엄 키보드 테마 (6종)",
@@ -2978,7 +2961,7 @@ jobs:
                       maxVal = 36,
                       curVal = prefs.bottomMarginDp
                   ) { prefs.bottomMarginDp = it })
-                  themeCard.addView(createSwitchRow("상단 숫자열(1~0) 항상 표시", "숫자 키를 길게 누르면 !@#$ 기호가 입력됩니다.", prefs.showNumberRow) { prefs.showNumberRow = it })
+                  themeCard.addView(createSwitchRow("상단 숫자열(1~0) 항상 표시", "숫자 키를 길게 누르면 !@# 기호가 입력됩니다.", prefs.showNumberRow) { prefs.showNumberRow = it })
                   themeCard.addView(createSwitchRow("상단 스마트 툴바 표시", "상용구·클립보드·이모지·편집·테마 빠른 버튼 표시", prefs.showToolbar) { prefs.showToolbar = it })
                   themeCard.addView(createSwitchRow("터치 시 키 미리보기 말풍선 표시", "누른 글자를 키 위쪽에 크게 띄워 오타를 줄입니다.", prefs.showKeyPreview) { prefs.showKeyPreview = it })
                   themeCard.addView(createSwitchRow("영문 자판에 한글 각인 함께 표시", "비밀번호를 한글 자판 위치로 칠 때 매우 편리합니다.", prefs.showHangulOnEnglish) { prefs.showHangulOnEnglish = it })
@@ -2986,7 +2969,6 @@ jobs:
                   themeCard.addView(createSwitchRow("키 테두리 윤곽선 입체 표시", "끄면 깔끔한 플랫 스타일 자판이 됩니다.", prefs.showKeyBorder) { prefs.showKeyBorder = it })
                   contentRoot.addView(themeCard)
 
-                  // 섹션 3: 사운드팩 & 갤럭시 진동 제어
                   val soundCard = createCard("🔊 타건음 사운드팩 & 갤럭시 햅틱 진동")
                   soundCard.addView(createChoiceRow(
                       title = "키보드 타건음 종류",
@@ -3027,7 +3009,6 @@ jobs:
                   }
                   contentRoot.addView(soundCard)
 
-                  // 섹션 4: 스마트 편의 & 호환성
                   val smartCard = createCard("⚡ 대기업 스마트 편의 & 호환성 기능")
                   smartCard.addView(createSwitchRow("스페이스바 좌우 드래그 커서 이동", "스페이스바를 좌우로 밀어 글자 사이로 커서를 정밀하게 옮깁니다.", prefs.spaceCursorMove) { prefs.spaceCursorMove = it })
                   smartCard.addView(createSwitchRow("스페이스바 두 번 연속 탭 마침표(. ) 입력", "빠르게 두 번 누르면 마침표와 공백이 입력됩니다.", prefs.doubleSpacePeriod) { prefs.doubleSpacePeriod = it })
@@ -3037,7 +3018,6 @@ jobs:
                   smartCard.addView(createSwitchRow("문자(SMS)·클립보드 인증번호 자동 감지 바", "인증 문자가 오면 키보드 상단에 원터치 입력 버튼을 띄웁니다.", prefs.smsOtpAutoDetect) { prefs.smsOtpAutoDetect = it })
                   contentRoot.addView(smartCard)
 
-                  // 섹션 5: 상용구(자주 쓰는 문구) 관리
                   val phraseCard = createCard("📌 상용구 & 단축어 관리")
                   phraseCard.addView(createActionBtn("+ 새 상용구 추가하기", "#2563EB") {
                       showPhraseDialog(null)
@@ -3045,11 +3025,11 @@ jobs:
                   for (item in prefs.getPhrases()) {
                       val row = LinearLayout(this).apply {
                           orientation = LinearLayout.HORIZONTAL
-                          gravity = Gravity.CENTER_VERTICAL
+                          setGravity(Gravity.CENTER_VERTICAL)
                           setPadding(dp(10), dp(10), dp(10), dp(10))
                           background = GradientDrawable().apply {
                               setColor(Color.parseColor("#262930"))
-                              cornerRadius = dp(8).toFloat()
+                              setCornerRadius(dp(8).toFloat())
                           }
                           setOnClickListener { showPhraseDialog(item) }
                       }
@@ -3080,7 +3060,6 @@ jobs:
                   }
                   contentRoot.addView(phraseCard)
 
-                  // 섹션 6: 설정 초기화 및 안내
                   val resetCard = createCard("🛠️ 데이터 관리 및 권한 도움말")
                   val tipTv = TextView(this).apply {
                       text = "• 갤럭시 보안 정책상 직접 설치한 APK에서 3단계 문자 권한이 비활성화되어 보이면, 휴대폰 [설정 → 애플리케이션 → 베가 심플쿼티 Pro → 우측 상단 점 3개(⋮) → 제한된 설정 허용]을 한 번 켜주시면 즉시 활성화됩니다."
@@ -3100,15 +3079,20 @@ jobs:
               private fun showPhraseDialog(existing: PhraseItem?) {
                   val box = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
+                      setBackgroundColor(Color.parseColor("#1E2025"))
                       setPadding(dp(20), dp(16), dp(20), dp(8))
                   }
                   val shortcutInput = EditText(this).apply {
                       hint = "단축어 (선택사항, 예: ㄱㅈ 또는 @주소)"
+                      setHintTextColor(Color.parseColor("#9CA3AF"))
+                      setTextColor(Color.parseColor("#F3F4F6"))
                       setText(existing?.shortcut ?: "")
-                      singleLine = true
+                      setSingleLine(true)
                   }
                   val contentInput = EditText(this).apply {
                       hint = "입력될 상용구 전체 내용을 적으세요"
+                      setHintTextColor(Color.parseColor("#9CA3AF"))
+                      setTextColor(Color.parseColor("#F3F4F6"))
                       setText(existing?.content ?: "")
                       minLines = 3
                   }
@@ -3146,7 +3130,7 @@ jobs:
                       setPadding(dp(16), dp(16), dp(16), dp(16))
                       background = GradientDrawable().apply {
                           setColor(Color.parseColor("#1D1F24"))
-                          cornerRadius = dp(12).toFloat()
+                          setCornerRadius(dp(12).toFloat())
                           setStroke(dp(1), Color.parseColor("#2D3039"))
                       }
                       layoutParams = LinearLayout.LayoutParams(
@@ -3168,13 +3152,13 @@ jobs:
               private fun createActionBtn(label: String, bgHex: String, onClick: () -> Unit): Button {
                   return Button(this).apply {
                       text = label
-                      isAllCaps = false
+                      setAllCaps(false)
                       setTextColor(Color.WHITE)
                       setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                       typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                       background = GradientDrawable().apply {
                           setColor(Color.parseColor(bgHex))
-                          cornerRadius = dp(8).toFloat()
+                          setCornerRadius(dp(8).toFloat())
                       }
                       layoutParams = LinearLayout.LayoutParams(
                           LinearLayout.LayoutParams.MATCH_PARENT,
@@ -3187,7 +3171,7 @@ jobs:
               private fun createSwitchRow(title: String, desc: String, checked: Boolean, onToggle: (Boolean) -> Unit): View {
                   val row = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
-                      gravity = Gravity.CENTER_VERTICAL
+                      setGravity(Gravity.CENTER_VERTICAL)
                       setPadding(0, dp(8), 0, dp(8))
                   }
                   val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -3280,7 +3264,7 @@ jobs:
                               setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                               background = GradientDrawable().apply {
                                   setColor(Color.parseColor(if (active) "#4752C4" else "#282B33"))
-                                  cornerRadius = dp(7).toFloat()
+                                  setCornerRadius(dp(7).toFloat())
                               }
                               setOnClickListener { onSelect(idx) }
                           }
@@ -3302,33 +3286,34 @@ jobs:
               }
           }
           """)
+          PYEOF
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-
-      - name: Setup Gradle 8.7
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
-
-      - name: Build Pro APK
+      - name: Setup Gradle 8.7 & Build Pro APK
         run: |
-          gradle assembleDebug --no-daemon
+          export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
+
+          curl -sSL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /tmp/gradle-dist
+          export PATH="/tmp/gradle-dist/gradle-8.7/bin:$PATH"
+
+          gradle assembleDebug --no-daemon --stacktrace
           cp app/build/outputs/apk/debug/app-debug.apk VegaSimpleQwerty.apk
 
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: VegaSimpleQwerty-Pro-APK
-          path: VegaSimpleQwerty.apk
-
       - name: Publish Direct Download APK to Releases
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest
-          name: "베가 심플쿼티 Pro v3.0 APK (휴대폰에서 바로 다운로드)"
-          body: "아래 Assets에서 **VegaSimpleQwerty.apk**를 누르면 압축 해제 없이 휴대폰에 바로 설치·업데이트됩니다."
-          files: VegaSimpleQwerty.apk
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          REPO="${{ github.repository }}"
+          SHA="${{ github.sha }}"
+          if gh release view latest --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload latest VegaSimpleQwerty.apk --clobber --repo "$REPO"
+          else
+            gh release create latest VegaSimpleQwerty.apk \
+              --repo "$REPO" \
+              --target "$SHA" \
+              --title "베가 심플쿼티 Pro v3.1 APK (휴대폰에서 바로 다운로드)" \
+              --notes "아래 Assets에서 **VegaSimpleQwerty.apk**를 누르면 압축 해제 없이 휴대폰에 바로 설치·업데이트됩니다."
+          fi
