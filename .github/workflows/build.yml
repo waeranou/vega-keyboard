@@ -1444,9 +1444,18 @@ jobs:
               }
 
               private fun evalSafeMath(expr: String): Double? {
-                  var pos = 0
+                  return SafeMathParser(expr).parseAll()
+              }
 
-                  fun parseExpr(): Double? {
+              private class SafeMathParser(private val expr: String) {
+                  private var pos = 0
+
+                  fun parseAll(): Double? {
+                      val res = parseExpr() ?: return null
+                      return if (pos == expr.length) res else null
+                  }
+
+                  private fun parseExpr(): Double? {
                       var left = parseTerm() ?: return null
                       while (pos < expr.length) {
                           val op = expr[pos]
@@ -1458,7 +1467,23 @@ jobs:
                       return left
                   }
 
-                  fun parseFactor(): Double? {
+                  private fun parseTerm(): Double? {
+                      var left = parseFactor() ?: return null
+                      while (pos < expr.length) {
+                          val op = expr[pos]
+                          if (op != '*' && op != '/' && op != '%') break
+                          pos++
+                          val right = parseFactor() ?: return null
+                          left = when (op) {
+                              '*' -> left * right
+                              '/' -> if (abs(right) < 1e-12) return null else left / right
+                              else -> if (abs(right) < 1e-12) return null else left % right
+                          }
+                      }
+                      return left
+                  }
+
+                  private fun parseFactor(): Double? {
                       var sign = 1.0
                       while (pos < expr.length && (expr[pos] == '+' || expr[pos] == '-')) {
                           if (expr[pos] == '-') sign = -sign
@@ -1483,25 +1508,6 @@ jobs:
                       }
                       return sign * result
                   }
-
-                  fun parseTerm(): Double? {
-                      var left = parseFactor() ?: return null
-                      while (pos < expr.length) {
-                          val op = expr[pos]
-                          if (op != '*' && op != '/' && op != '%') break
-                          pos++
-                          val right = parseFactor() ?: return null
-                          left = when (op) {
-                              '*' -> left * right
-                              '/' -> if (abs(right) < 1e-12) return null else left / right
-                              else -> if (abs(right) < 1e-12) return null else left % right
-                          }
-                      }
-                      return left
-                  }
-
-                  val res = parseExpr() ?: return null
-                  return if (pos == expr.length) res else null
               }
           }
 
@@ -1795,11 +1801,11 @@ jobs:
                           handler.removeCallbacks(liveReloadRunnable)
                           handler.postDelayed(liveReloadRunnable, 30L)
                       }
-                      return@OnSharedPreferenceChangeListener
+                  } else {
+                      prefs.invalidateThemeCache()
+                      handler.removeCallbacks(liveReloadRunnable)
+                      handler.postDelayed(liveReloadRunnable, 35L)
                   }
-                  prefs.invalidateThemeCache()
-                  handler.removeCallbacks(liveReloadRunnable)
-                  handler.postDelayed(liveReloadRunnable, 35L)
               }
 
               private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
@@ -2045,9 +2051,9 @@ jobs:
                   try {
                       val rt = prefs.currentResolvedTheme()
                       val win = getWindow()?.window ?: return
-                      win.navigationBarColor = rt.boardBgColor
+                      win.setNavigationBarColor(rt.boardBgColor)
                       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                          win.isNavigationBarContrastEnforced = false
+                          win.setNavigationBarContrastEnforced(false)
                       }
                       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                           val appearance = if (rt.spec.isLight) {
@@ -2398,16 +2404,18 @@ jobs:
                           setPadding(dp(8), 0, dp(8), 0)
                           background = createFlatPanelDrawable(rt.vowelKeyColor, rt)
                           setOnClickListener {
-                              triggerFeedback(it, kind = 1)
-                              val ic = currentInputConnection ?: return@setOnClickListener
-                              undoManager.saveSnapshotBeforeEdit(ic, isSensitiveInput)
-                              automata.finishComposing(ic)
-                              lastInternalEditMs = System.currentTimeMillis()
-                              ic.deleteSurroundingText(calc.fullExprWithEq.length, 0)
-                              ic.commitText(calc.formattedResult, 1)
-                              dismissedCalcExpr = calc.fullExprWithEq
-                              activeCalcSuggestion = null
-                              if (!prefs.showToolbar) renderKeyboard() else refreshSmartBar()
+                              val ic = currentInputConnection
+                              if (ic != null) {
+                                  triggerFeedback(it, kind = 1)
+                                  undoManager.saveSnapshotBeforeEdit(ic, isSensitiveInput)
+                                  automata.finishComposing(ic)
+                                  lastInternalEditMs = System.currentTimeMillis()
+                                  ic.deleteSurroundingText(calc.fullExprWithEq.length, 0)
+                                  ic.commitText(calc.formattedResult, 1)
+                                  dismissedCalcExpr = calc.fullExprWithEq
+                                  activeCalcSuggestion = null
+                                  if (!prefs.showToolbar) renderKeyboard() else refreshSmartBar()
+                              }
                           }
                       }
                       val closeBtn = TextView(this).apply {
@@ -4132,8 +4140,8 @@ jobs:
                   prefs = KeyboardPrefs(this)
                   previewSound = SoundEngine(this)
 
-                  window?.statusBarColor = Color.parseColor("#1E2025")
-                  window?.navigationBarColor = Color.parseColor("#141518")
+                  getWindow()?.setStatusBarColor(Color.parseColor("#1E2025"))
+                  getWindow()?.setNavigationBarColor(Color.parseColor("#141518"))
 
                   val outer = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
@@ -4701,15 +4709,22 @@ jobs:
 
       - name: Setup Gradle 8.7 & Build Pro APK
         run: |
-          export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
-          printf "sdk.dir=%s\n" "$ANDROID_HOME" > local.properties
-
-          SDKMGR="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
-          if [ -n "$SDKMGR" ] && [ -x "$SDKMGR" ]; then
-            yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
+          if [ -n "$ANDROID_HOME" ] && [ -d "$ANDROID_HOME" ]; then
+            printf "sdk.dir=%s\n" "$ANDROID_HOME" > local.properties
           fi
 
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          else
+            SDKMGR="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+            if [ -n "$SDKMGR" ] && [ -x "$SDKMGR" ]; then
+              yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
+            fi
+          fi
+
+          rm -rf /tmp/gradle.zip /tmp/gradle-dist
           curl -fsSL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o /tmp/gradle.zip
           unzip -q /tmp/gradle.zip -d /tmp/gradle-dist
           export PATH="/tmp/gradle-dist/gradle-8.7/bin:$PATH"
