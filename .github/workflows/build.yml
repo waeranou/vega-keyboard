@@ -81,8 +81,8 @@ jobs:
                   applicationId "com.vega.simpleqwerty"
                   minSdk 24
                   targetSdk 34
-                  versionCode 6
-                  versionName "4.2.0-PRO"
+                  versionCode 8
+                  versionName "5.0.0-PRO"
               }
 
               buildTypes {
@@ -197,6 +197,7 @@ jobs:
           import android.content.Context
           import android.content.SharedPreferences
           import android.graphics.Color
+          import android.util.Base64
           import org.json.JSONArray
           import org.json.JSONObject
 
@@ -381,6 +382,10 @@ jobs:
                   get() = prefs.getBoolean("show_number_row", true)
                   set(v) = prefs.edit().putBoolean("show_number_row", v).apply()
 
+              var symStartNumpad: Boolean
+                  get() = prefs.getBoolean("sym_start_numpad", false)
+                  set(v) = prefs.edit().putBoolean("sym_start_numpad", v).apply()
+
               var showToolbar: Boolean
                   get() = prefs.getBoolean("show_toolbar", true)
                   set(v) = prefs.edit().putBoolean("show_toolbar", v).apply()
@@ -424,6 +429,11 @@ jobs:
               var oneHandMode: Int
                   get() = prefs.getInt("one_hand_mode", 0)
                   set(v) = prefs.edit().putInt("one_hand_mode", v.coerceIn(0, 2)).apply()
+
+              // 태블릿 대화면 레이아웃: 0=양손 분할(Split), 1=중앙 모음(컴팩트 여백), 2=전체 폭 채움
+              var tabletLayoutMode: Int
+                  get() = prefs.getInt("tablet_layout_mode", 0)
+                  set(v) = prefs.edit().putInt("tablet_layout_mode", v.coerceIn(0, 2)).apply()
 
               var soundPack: Int
                   get() = prefs.getInt("sound_pack", 0)
@@ -586,6 +596,85 @@ jobs:
                       arr.put(obj)
                   }
                   prefs.edit().putString("clips_json", arr.toString()).apply()
+              }
+
+              fun exportBackupCode(): String {
+                  val root = JSONObject()
+                  root.put("ver", 5)
+                  val settings = JSONObject()
+                  for ((k, v) in prefs.all) {
+                      if (k == "clips_json" || k == "phrases_json") continue
+                      when (v) {
+                          is Int -> settings.put(k, v)
+                          is Boolean -> settings.put(k, v)
+                          is String -> settings.put(k, v)
+                      }
+                  }
+                  root.put("settings", settings)
+                  val phrasesArr = JSONArray()
+                  for (p in getPhrases()) {
+                      val o = JSONObject()
+                      o.put("id", p.id)
+                      o.put("shortcut", p.shortcut)
+                      o.put("content", p.content)
+                      phrasesArr.put(o)
+                  }
+                  root.put("phrases", phrasesArr)
+                  val encoded = Base64.encodeToString(root.toString().toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+                  return "VEGA_PRO_BACKUP:$encoded"
+              }
+
+              fun importBackupCode(rawCode: String): Boolean {
+                  val trimmed = rawCode.trim()
+                  val prefix = "VEGA_PRO_BACKUP:"
+                  val idx = trimmed.indexOf(prefix)
+                  if (idx < 0) return false
+                  val b64 = trimmed.substring(idx + prefix.length).trim()
+                  if (b64.isEmpty()) return false
+                  return try {
+                      val jsonStr = String(Base64.decode(b64, Base64.DEFAULT), Charsets.UTF_8)
+                      val root = JSONObject(jsonStr)
+                      val settings = root.optJSONObject("settings")
+                      val editor = prefs.edit()
+                      if (settings != null) {
+                          val keys = settings.keys()
+                          while (keys.hasNext()) {
+                              val k = keys.next()
+                              val v = settings.get(k)
+                              when (v) {
+                                  is Boolean -> editor.putBoolean(k, v)
+                                  is Int -> editor.putInt(k, v)
+                                  is Number -> editor.putInt(k, v.toInt())
+                                  is String -> editor.putString(k, v)
+                              }
+                          }
+                      }
+                      editor.apply()
+                      val phrasesArr = root.optJSONArray("phrases")
+                      if (phrasesArr != null) {
+                          val imported = mutableListOf<PhraseItem>()
+                          for (i in 0 until phrasesArr.length()) {
+                              val obj = phrasesArr.getJSONObject(i)
+                              val body = obj.optString("content", "").trim()
+                              if (body.isNotEmpty()) {
+                                  imported.add(
+                                      PhraseItem(
+                                          id = obj.optLong("id", System.currentTimeMillis() + i),
+                                          shortcut = obj.optString("shortcut", "").trim(),
+                                          content = body
+                                      )
+                                  )
+                              }
+                          }
+                          if (imported.isNotEmpty()) {
+                              savePhrases(imported)
+                          }
+                      }
+                      invalidateThemeCache()
+                      true
+                  } catch (_: Exception) {
+                      false
+                  }
               }
 
               fun resetSettingsOnly() {
@@ -874,6 +963,14 @@ jobs:
               fun peekComposingSingleChar(): Char? {
                   val s = getCurrentString()
                   return if (s.length == 1) s[0] else null
+              }
+
+              fun replaceComposing(replacement: String, ic: InputConnection?): Boolean {
+                  if (!isComposing() || ic == null) return false
+                  onInternalEdit()
+                  ic.commitText(replacement, 1)
+                  reset()
+                  return true
               }
 
               fun finishComposing(ic: InputConnection?) {
@@ -1285,6 +1382,8 @@ jobs:
                   labeledOtpRegex.find(cleaned)?.let { return it.groupValues[1] }
                   return bareOtpRegex.find(cleaned)?.groupValues?.get(1)
               }
+
+              fun lookupHardware2BeolsikJamo(ch: Char): Char? = engToJamoMap[ch]
 
               private val engToJamoMap = mapOf(
                   'q' to 'ㅂ', 'Q' to 'ㅃ', 'w' to 'ㅈ', 'W' to 'ㅉ', 'e' to 'ㄷ', 'E' to 'ㄸ',
@@ -1737,6 +1836,7 @@ jobs:
           import android.content.IntentFilter
           import android.content.SharedPreferences
           import android.content.pm.PackageManager
+          import android.content.res.Configuration
           import android.graphics.Color
           import android.graphics.Typeface
           import android.graphics.drawable.Drawable
@@ -1807,6 +1907,7 @@ jobs:
               private var smartBarContainer: LinearLayout? = null
               private var previewBubble: TextView? = null
               private var systemNavBottomPx: Int = 0
+
 
               private val englishLetterRefs = mutableListOf<Pair<TextView, String>>()
               private var shiftKeyContainerRef: FrameLayout? = null
@@ -2058,6 +2159,7 @@ jobs:
                   isBackspaceHeld = false
                   isShiftHeldDown = false
                   typedWhileShiftHeld = false
+                  isSensitiveInput = false
                   handler.removeCallbacks(backspaceRepeatRunnable)
                   hidePreviewBubble()
                   hanjaTargetSyllable = null
@@ -2065,6 +2167,13 @@ jobs:
                   activeCalcSuggestion = null
                   automata.finishComposing(currentInputConnection)
                   super.onFinishInputView(finishingInput)
+              }
+
+              override fun onConfigurationChanged(newConfig: Configuration) {
+                  super.onConfigurationChanged(newConfig)
+                  hidePreviewBubble()
+                  handler.removeCallbacks(liveReloadRunnable)
+                  handler.postDelayed(liveReloadRunnable, 20L)
               }
 
               override fun onUpdateSelection(
@@ -2095,12 +2204,38 @@ jobs:
                   }
               }
 
+              // 태블릿 북커버·블루투스 물리 키보드 완벽 대응 (한/영 전환 및 표준 두벌식 하드웨어 조합)
               override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
                   if (keyCode == KeyEvent.KEYCODE_LANGUAGE_SWITCH ||
+                      keyCode == KeyEvent.KEYCODE_KANA ||
+                      event?.scanCode == 122 ||
                       (keyCode == KeyEvent.KEYCODE_SPACE && event?.isShiftPressed == true)
                   ) {
                       toggleHangulEnglish()
                       return true
+                  }
+
+                  val ic = currentInputConnection
+                  if (ic != null && currentMode == Mode.HANGUL && !isSensitiveInput && event != null &&
+                      !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed
+                  ) {
+                      if (keyCode == KeyEvent.KEYCODE_DEL && automata.isComposing()) {
+                          if (automata.handleBackspace(ic)) return true
+                      } else if (keyCode in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z) {
+                          val uni = event.unicodeChar
+                          if (uni > 0) {
+                              val jamo = TextToolkit.lookupHardware2BeolsikJamo(uni.toChar())
+                              if (jamo != null) {
+                                  recordTypingSnapshotIfDue()
+                                  automata.inputHangul(jamo, ic, forceDirectChar = true)
+                                  return true
+                              }
+                          }
+                      } else if (keyCode == KeyEvent.KEYCODE_SPACE || keyCode == KeyEvent.KEYCODE_ENTER) {
+                          if (automata.isComposing()) {
+                              automata.finishComposing(ic)
+                          }
+                      }
                   }
                   return super.onKeyDown(keyCode, event)
               }
@@ -2110,6 +2245,28 @@ jobs:
                   automata.antiCollisionMode = prefs.antiCollisionMode
                   automata.enableDoubleTap = (prefs.hangulLayout != 2)
                   automata.jasoBackspace = prefs.jasoBackspace
+              }
+
+              private fun isTabletScreen(): Boolean {
+                  return resources.configuration.smallestScreenWidthDp >= 600
+              }
+
+              private fun isLandscapeScreen(): Boolean {
+                  return resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+              }
+
+              private fun isTabletSplitActive(): Boolean {
+                  return isTabletScreen() && prefs.tabletLayoutMode == 0 && prefs.oneHandMode == 0
+              }
+
+              private fun effectiveKeyHeightDp(): Int {
+                  val base = prefs.keyHeightDp
+                  return when {
+                      !isTabletScreen() && isLandscapeScreen() -> (base * 0.76f).toInt().coerceIn(36, 46)
+                      isTabletScreen() && isLandscapeScreen() -> (base * 0.96f).toInt().coerceIn(44, 64)
+                      isTabletScreen() -> (base + 3).coerceIn(48, 70)
+                      else -> base
+                  }
               }
 
               private fun applyAutoCapIfNeeded(rebuildIfChanged: Boolean = true) {
@@ -2164,8 +2321,20 @@ jobs:
 
               private fun applyBoardPadding() {
                   val root = boardRoot ?: return
-                  val extraBottom = dp(prefs.bottomMarginDp) + systemNavBottomPx
-                  root.setPadding(dp(2), dp(3), dp(2), extraBottom)
+                  val isTab = isTabletScreen()
+                  val isLand = isLandscapeScreen()
+                  val bottomDp = if (!isTab && isLand) (prefs.bottomMarginDp / 2).coerceAtMost(6) else prefs.bottomMarginDp
+                  val extraBottom = dp(bottomDp) + systemNavBottomPx
+                  val sideMarginDp = when {
+                      isTab && prefs.tabletLayoutMode == 1 && prefs.oneHandMode == 0 -> {
+                          val sw = resources.configuration.screenWidthDp
+                          ((sw - 620) / 2).coerceIn(24, 240)
+                      }
+                      isTab -> 10
+                      isLand -> 12
+                      else -> 2
+                  }
+                  root.setPadding(dp(sideMarginDp), dp(if (!isTab && isLand) 1 else 3), dp(sideMarginDp), extraBottom)
               }
 
               private fun syncClipboardNow() {
@@ -2252,6 +2421,7 @@ jobs:
                   applyBoardPadding()
                   root.removeAllViews()
 
+                  val compactLand = !isTabletScreen() && isLandscapeScreen()
                   val needTopBar = prefs.showToolbar || detectedOtp != null || activeCalcSuggestion != null ||
                       hanjaCandidates.isNotEmpty() || currentMode == Mode.NUMPAD
                   if (needTopBar) {
@@ -2260,8 +2430,8 @@ jobs:
                           setGravity(Gravity.CENTER_VERTICAL)
                           layoutParams = LinearLayout.LayoutParams(
                               LinearLayout.LayoutParams.MATCH_PARENT,
-                              dp(37)
-                          ).apply { bottomMargin = dp(2) }
+                              dp(if (compactLand) 32 else 37)
+                          ).apply { bottomMargin = dp(if (compactLand) 1 else 2) }
                       }
                       root.addView(smartBarContainer)
                       refreshSmartBar()
@@ -2291,11 +2461,11 @@ jobs:
                           return
                       }
                       Mode.NUMPAD -> {
-                          root.addView(buildBankNumpad(rt))
+                          root.addView(wrapTabletCenteredPad(buildBankNumpad(rt)))
                           return
                       }
                       Mode.MANUAL_NUMPAD -> {
-                          root.addView(buildManualNumpad(rt))
+                          root.addView(wrapTabletCenteredPad(buildManualNumpad(rt)))
                           return
                       }
                       else -> {}
@@ -2306,8 +2476,8 @@ jobs:
                       setMotionEventSplittingEnabled(true)
                   }
 
-                  val keyH = prefs.keyHeightDp
-                  // 기호(Mode.SYMBOL) 자판은 상단 숫자열 옵션을 꺼두었더라도 항상 최상단에 1~0 숫자열을 기본 제공!
+                  val keyH = effectiveKeyHeightDp()
+                  val splitActive = isTabletSplitActive()
                   if (prefs.showNumberRow || currentMode == Mode.SYMBOL) {
                       val numSyms = listOf("!", "@", "#", "\u0024", "%", "^", "&", "*", "(", ")")
                       val nums = (1..9).map { it.toString() } + "0"
@@ -2319,7 +2489,12 @@ jobs:
                               longPressText = numSyms[idx]
                           )
                       }
-                      typingArea.addView(buildRow(specs, (keyH * 0.72f).toInt().coerceAtLeast(36), rt))
+                      typingArea.addView(buildRow(
+                          specs,
+                          (keyH * 0.72f).toInt().coerceAtLeast(if (compactLand) 30 else 36),
+                          rt,
+                          splitAfterIndex = if (splitActive) 5 else -1
+                      ))
                   }
 
                   when (currentMode) {
@@ -2353,6 +2528,27 @@ jobs:
                           LinearLayout.LayoutParams.MATCH_PARENT,
                           LinearLayout.LayoutParams.WRAP_CONTENT
                       ))
+                  }
+              }
+
+              private fun wrapTabletCenteredPad(padView: View): View {
+                  if (!isTabletScreen() && !isLandscapeScreen()) return padView
+                  val screenW = resources.configuration.screenWidthDp
+                  val targetW = if (isTabletScreen()) 420 else 460
+                  if (screenW <= targetW + 32) return padView
+                  return FrameLayout(this).apply {
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      )
+                      val lp = FrameLayout.LayoutParams(dp(targetW), FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+                          gravity = when (prefs.oneHandMode) {
+                              1 -> Gravity.START
+                              2 -> Gravity.END
+                              else -> Gravity.CENTER_HORIZONTAL
+                          }
+                      }
+                      addView(padView, lp)
                   }
               }
 
@@ -2689,14 +2885,27 @@ jobs:
                       currentMode = if (currentMode == Mode.PANEL_EDIT) lastTextMode else Mode.PANEL_EDIT
                       renderKeyboard()
                   }
-                  val handLabel = when (prefs.oneHandMode) {
-                      1 -> "좌측모드"
-                      2 -> "우측모드"
-                      else -> "한손모드"
-                  }
-                  addChip(handLabel, prefs.oneHandMode != 0) {
-                      prefs.oneHandMode = (prefs.oneHandMode + 1) % 3
-                      renderKeyboard()
+                  if (isTabletScreen()) {
+                      val tabLabel = when (prefs.tabletLayoutMode) {
+                          0 -> "양손분할"
+                          1 -> "중앙모음"
+                          else -> "전체폭"
+                      }
+                      addChip(tabLabel, prefs.tabletLayoutMode == 0) {
+                          prefs.tabletLayoutMode = (prefs.tabletLayoutMode + 1) % 3
+                          prefs.oneHandMode = 0
+                          renderKeyboard()
+                      }
+                  } else {
+                      val handLabel = when (prefs.oneHandMode) {
+                          1 -> "좌측모드"
+                          2 -> "우측모드"
+                          else -> "한손모드"
+                      }
+                      addChip(handLabel, prefs.oneHandMode != 0) {
+                          prefs.oneHandMode = (prefs.oneHandMode + 1) % 3
+                          renderKeyboard()
+                      }
                   }
                   addChip("설정") {
                       openSettingsActivity()
@@ -2746,7 +2955,6 @@ jobs:
                   val ic = currentInputConnection ?: return
                   val composingChar = automata.peekComposingSingleChar()
                   val target: Char = if (composingChar != null && composingChar in '\uAC00'..'\uD7A3') {
-                      automata.finishComposing(ic)
                       composingChar
                   } else {
                       automata.finishComposing(ic)
@@ -2754,8 +2962,9 @@ jobs:
                       if (sel.length == 1 && sel[0] in '\uAC00'..'\uD7A3') {
                           sel[0]
                       } else {
-                          val before = ic.getTextBeforeCursor(1, 0)?.toString() ?: ""
-                          if (before.length == 1 && before[0] in '\uAC00'..'\uD7A3') before[0] else return
+                          val before = ic.getTextBeforeCursor(2, 0)?.toString() ?: ""
+                          val lastCh = before.lastOrNull()
+                          if (lastCh != null && lastCh in '\uAC00'..'\uD7A3') lastCh else return
                       }
                   }
 
@@ -2771,16 +2980,26 @@ jobs:
                   val ic = currentInputConnection ?: return
                   val target = hanjaTargetSyllable ?: return
                   undoManager.saveSnapshotBeforeEdit(ic, isSensitiveInput)
-                  automata.finishComposing(ic)
                   lastInternalEditMs = System.currentTimeMillis()
 
+                  val composingChar = automata.peekComposingSingleChar()
+                  if (composingChar == target && automata.replaceComposing(hanja, ic)) {
+                      hanjaTargetSyllable = null
+                      hanjaCandidates = emptyList()
+                      if (!prefs.showToolbar) renderKeyboard() else refreshSmartBar()
+                      return
+                  }
+
+                  automata.finishComposing(ic)
                   val sel = ic.getSelectedText(0)?.toString() ?: ""
                   if (sel == target.toString()) {
                       ic.commitText(hanja, 1)
                   } else {
-                      val before = ic.getTextBeforeCursor(1, 0)?.toString() ?: ""
-                      if (before == target.toString()) {
+                      val before = ic.getTextBeforeCursor(2, 0)?.toString() ?: ""
+                      if (before.endsWith(target.toString())) {
                           ic.deleteSurroundingText(1, 0)
+                          ic.commitText(hanja, 1)
+                      } else {
                           ic.commitText(hanja, 1)
                       }
                   }
@@ -2850,9 +3069,10 @@ jobs:
                               makeKey("ㅡ", KeyType.VOWEL, "", "="),
                               KeySpec("⌫", "", KeyType.BACKSPACE)
                           )
-                          container.addView(buildRow(r1, heightDp, rt))
-                          container.addView(buildRow(r2, heightDp, rt))
-                          container.addView(buildRow(r3, heightDp, rt))
+                          val sp = isTabletSplitActive()
+                          container.addView(buildRow(r1, heightDp, rt, splitAfterIndex = if (sp) 5 else -1))
+                          container.addView(buildRow(r2, heightDp, rt, splitAfterIndex = if (sp) 5 else -1))
+                          container.addView(buildRow(r3, heightDp, rt, splitAfterIndex = if (sp) 4 else -1))
                       }
                       1 -> {
                           val r1 = listOf(
@@ -2884,9 +3104,10 @@ jobs:
                               makeKey("ㅔ", KeyType.VOWEL, "ㅖ", "\\"),
                               KeySpec("⌫", "", KeyType.BACKSPACE, weight = 1.8f)
                           )
-                          container.addView(buildRow(r1, heightDp, rt))
-                          container.addView(buildRow(r2, heightDp, rt))
-                          container.addView(buildRow(r3, heightDp, rt))
+                          val sp = isTabletSplitActive()
+                          container.addView(buildRow(r1, heightDp, rt, splitAfterIndex = if (sp) 5 else -1))
+                          container.addView(buildRow(r2, heightDp, rt, splitAfterIndex = if (sp) 5 else -1))
+                          container.addView(buildRow(r3, heightDp, rt, splitAfterIndex = if (sp) 4 else -1))
                       }
                       else -> {
                           val shifted = (shiftState != ShiftState.OFF)
@@ -2908,12 +3129,13 @@ jobs:
                                   swipeDownChar = r1Twin[idx].firstOrNull(),
                                   longPressText = numHint.ifEmpty { r1Twin[idx] }
                               )
-                          }, heightDp, rt))
+                          }, heightDp, rt, splitAfterIndex = if (isTabletSplitActive()) 5 else -1))
 
+                          val sp10 = isTabletSplitActive()
                           container.addView(buildRow(r2.mapIndexed { idx, ch ->
                               val isV = idx >= 5
                               makeKey(ch, if (isV) KeyType.VOWEL else KeyType.CONSONANT, "", "")
-                          }, heightDp, rt, horizontalPaddingDp = 12))
+                          }, heightDp, rt, horizontalPaddingDp = if (sp10) 0 else 12, splitAfterIndex = if (sp10) 5 else -1))
 
                           val shiftIcon = if (shiftState == ShiftState.CAPS_LOCK) "⇪" else "⇧"
                           val row3Specs = mutableListOf<KeySpec>()
@@ -2923,7 +3145,7 @@ jobs:
                               row3Specs.add(makeKey(ch, if (isV) KeyType.VOWEL else KeyType.CONSONANT, "", ""))
                           }
                           row3Specs.add(KeySpec("⌫", "", KeyType.BACKSPACE, weight = 1.4f))
-                          container.addView(buildRow(row3Specs, heightDp, rt))
+                          container.addView(buildRow(row3Specs, heightDp, rt, splitAfterIndex = if (sp10) 5 else -1))
                       }
                   }
               }
@@ -2948,12 +3170,13 @@ jobs:
                           else -> ""
                       }
                       KeySpec(label, subTxt, KeyType.CONSONANT, longPressText = lpNum, rawEngLower = en)
-                  }, heightDp, rt))
+                  }, heightDp, rt, splitAfterIndex = if (isTabletSplitActive()) 5 else -1))
 
+                  val spEn = isTabletSplitActive()
                   container.addView(buildRow(r2.map { (en, kr) ->
                       val label = if (upper) en.uppercase() else en
                       KeySpec(label, if (showKr) kr else "", KeyType.CONSONANT, rawEngLower = en)
-                  }, heightDp, rt, horizontalPaddingDp = 14))
+                  }, heightDp, rt, horizontalPaddingDp = if (spEn) 0 else 14, splitAfterIndex = if (spEn) 5 else -1))
 
                   val shiftIcon = if (shiftState == ShiftState.CAPS_LOCK) "⇪" else "⇧"
                   val row3Specs = mutableListOf<KeySpec>()
@@ -2963,7 +3186,7 @@ jobs:
                       row3Specs.add(KeySpec(label, if (showKr) kr else "", KeyType.CONSONANT, rawEngLower = en))
                   }
                   row3Specs.add(KeySpec("⌫", "", KeyType.BACKSPACE, weight = 1.45f))
-                  container.addView(buildRow(row3Specs, heightDp, rt))
+                  container.addView(buildRow(row3Specs, heightDp, rt, splitAfterIndex = if (spEn) 5 else -1))
               }
 
               private fun buildSymbolBoard(container: LinearLayout, heightDp: Int, rt: ResolvedTheme) {
@@ -2975,17 +3198,18 @@ jobs:
                   val r3 = if (!page2) listOf("\u0022", "'", "<", ">", "[", "]", "{", "}")
                            else listOf("★", "☆", "♡", "♥", "※", "✓", "→", "←")
 
-                  container.addView(buildRow(r1.map { KeySpec(it, "", KeyType.CONSONANT) }, heightDp, rt))
-                  container.addView(buildRow(r2.map { KeySpec(it, "", KeyType.CONSONANT) }, heightDp, rt))
+                  val spSym = isTabletSplitActive()
+                  container.addView(buildRow(r1.map { KeySpec(it, "", KeyType.CONSONANT) }, heightDp, rt, splitAfterIndex = if (spSym) 5 else -1))
+                  container.addView(buildRow(r2.map { KeySpec(it, "", KeyType.CONSONANT) }, heightDp, rt, splitAfterIndex = if (spSym) 5 else -1))
 
                   val row3Specs = mutableListOf<KeySpec>()
                   row3Specs.add(KeySpec(if (page2) "1/2" else "2/2", "", KeyType.SHIFT, weight = 1.3f))
                   r3.forEach { row3Specs.add(KeySpec(it, "", KeyType.CONSONANT)) }
                   row3Specs.add(KeySpec("⌫", "", KeyType.BACKSPACE, weight = 1.3f))
-                  container.addView(buildRow(row3Specs, heightDp, rt))
+                  container.addView(buildRow(row3Specs, heightDp, rt, splitAfterIndex = if (spSym) 5 else -1))
               }
 
-              // 사용자가 '!#1 -> 123' 또는 '!#1 길게 누르기' / 툴바 '123'으로 여는 만능 대형 숫자·수식 패드
+              // 만능 3x4 대형 숫자·계산 패드 (0 길게=00 / 위로 스와이프=000 / 사칙연산·괄호·= 원터치 지원)
               private fun buildManualNumpad(rt: ResolvedTheme): LinearLayout {
                   val wrap = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
@@ -2995,32 +3219,42 @@ jobs:
                   val enterLabel = resolveEnterLabel()
 
                   wrap.addView(buildRow(listOf(
-                      KeySpec("+", "", KeyType.FUNCTION, weight = 0.78f),
+                      KeySpec("+", "(", KeyType.FUNCTION, weight = 0.80f, longPressText = "("),
                       KeySpec("1", "", KeyType.CONSONANT, weight = 1.05f),
                       KeySpec("2", "", KeyType.CONSONANT, weight = 1.05f),
                       KeySpec("3", "", KeyType.CONSONANT, weight = 1.05f),
                       KeySpec("⌫", "", KeyType.BACKSPACE, weight = 0.92f)
                   ), h, rt))
                   wrap.addView(buildRow(listOf(
-                      KeySpec("-", "", KeyType.FUNCTION, weight = 0.78f),
+                      KeySpec("-", ")", KeyType.FUNCTION, weight = 0.80f, longPressText = ")"),
                       KeySpec("4", "", KeyType.CONSONANT, weight = 1.05f),
                       KeySpec("5", "", KeyType.CONSONANT, weight = 1.05f),
                       KeySpec("6", "", KeyType.CONSONANT, weight = 1.05f),
                       KeySpec("간격", "", KeyType.SPACE, weight = 0.92f)
                   ), h, rt))
                   wrap.addView(buildRow(listOf(
-                      KeySpec("*", "/", KeyType.FUNCTION, weight = 0.78f, longPressText = "/"),
+                      KeySpec("×", "÷", KeyType.FUNCTION, weight = 0.80f, longPressText = "/"),
                       KeySpec("7", "", KeyType.CONSONANT, weight = 1.05f),
                       KeySpec("8", "", KeyType.CONSONANT, weight = 1.05f),
                       KeySpec("9", "", KeyType.CONSONANT, weight = 1.05f),
-                      KeySpec(",", "=", KeyType.FUNCTION, weight = 0.92f, longPressText = "=")
+                      KeySpec("=", "%", KeyType.FUNCTION, weight = 0.92f, longPressText = "%")
                   ), h, rt))
+                  val preferNumpadFirst = prefs.symStartNumpad || !prefs.showNumberRow
+                  val bottomLeftSpec = if (preferNumpadFirst) {
+                      KeySpec("!#", "", KeyType.MODE_SYMBOL, weight = 0.85f)
+                  } else {
+                      KeySpec("가/A", "", KeyType.RETURN_BOARD, weight = 0.85f)
+                  }
+                  val secondLeftSpec = if (preferNumpadFirst) {
+                      KeySpec("가/A", "", KeyType.RETURN_BOARD, weight = 0.92f)
+                  } else {
+                      KeySpec("!#", ",", KeyType.MODE_SYMBOL, weight = 0.92f, longPressText = ",")
+                  }
                   wrap.addView(buildRow(listOf(
-                      // 좌측 하단 동일 위치: 한 번 더 누르면 즉시 원래 한글/영문 자판으로 복귀!
-                      KeySpec("가/A", "", KeyType.RETURN_BOARD, weight = 0.78f),
-                      KeySpec("!#", "", KeyType.MODE_SYMBOL, weight = 1.05f),
-                      KeySpec("0", "00", KeyType.CONSONANT, weight = 1.05f, longPressText = "00"),
-                      KeySpec(".", "=", KeyType.FUNCTION, weight = 1.05f, longPressText = "="),
+                      bottomLeftSpec,
+                      secondLeftSpec,
+                      KeySpec("0", "00", KeyType.CONSONANT, weight = 1.13f, longPressText = "00"),
+                      KeySpec(".", ",", KeyType.FUNCTION, weight = 0.95f, longPressText = ","),
                       KeySpec(enterLabel, "", KeyType.ENTER, weight = 0.92f)
                   ), h, rt))
                   return wrap
@@ -3086,7 +3320,7 @@ jobs:
                   return wrap
               }
 
-              // 좌하단 순환 버튼: [한/영 보드: !#1 (길게=123)] -> [기호 보드: 123] -> [숫자패드: 가/A 복귀]
+              // 좌하단 순환 버튼: 탭(!#1 <-> 123 <-> 가/A) + 위로 스와이프/길게 누르기 즉시 대형 123 숫자패드 직행
               private fun buildBottomBar(heightDp: Int, rt: ResolvedTheme): LinearLayout {
                   val modeName = when (currentMode) {
                       Mode.ENGLISH -> "English"
@@ -3095,24 +3329,55 @@ jobs:
                   }
                   val spaceHint = if (prefs.spaceCursorMove) "‹  $modeName  ›" else modeName
 
+                  val preferNumpadFirst = prefs.symStartNumpad || !prefs.showNumberRow
                   val specs = if (currentMode == Mode.SYMBOL) {
+                      val firstSpec = if (preferNumpadFirst) {
+                          KeySpec("가/A", "123", KeyType.RETURN_BOARD, weight = 1.08f)
+                      } else {
+                          KeySpec("123", "가/A", KeyType.MODE_MANUAL_NUMPAD, weight = 1.08f)
+                      }
+                      val secondSpec = if (preferNumpadFirst) {
+                          KeySpec("123", "", KeyType.MODE_MANUAL_NUMPAD, weight = 1.18f)
+                      } else {
+                          KeySpec("가/A", "", KeyType.RETURN_BOARD, weight = 1.18f)
+                      }
                       listOf(
-                          KeySpec("123", "", KeyType.MODE_MANUAL_NUMPAD, weight = 1.08f),
-                          KeySpec("가/A", "", KeyType.RETURN_BOARD, weight = 1.18f),
+                          firstSpec,
+                          secondSpec,
                           KeySpec(",", "?", KeyType.FUNCTION, weight = 0.72f, longPressText = "?"),
                           KeySpec(spaceHint, "", KeyType.SPACE, weight = 2.48f),
                           KeySpec(".", "!", KeyType.FUNCTION, weight = 0.72f, longPressText = "!"),
                           KeySpec(resolveEnterLabel(), "", KeyType.ENTER, weight = 1.25f)
                       )
                   } else {
+                      val mainSymLabel = if (preferNumpadFirst) "123" else "!#1"
+                      val subSymLabel = if (!prefs.showSubLabel) "" else if (preferNumpadFirst) "!#" else "123"
                       listOf(
-                          KeySpec("!#1", if (prefs.showSubLabel) "123" else "", KeyType.MODE_SYMBOL, weight = 1.08f),
+                          KeySpec(mainSymLabel, subSymLabel, KeyType.MODE_SYMBOL, weight = 1.08f),
                           KeySpec("한/영", "", KeyType.MODE_LANG, weight = 1.18f),
                           KeySpec(",", if (prefs.showSubLabel) "?" else "", KeyType.FUNCTION, weight = 0.72f, longPressText = "?"),
                           KeySpec(spaceHint, "", KeyType.SPACE, weight = 2.48f),
                           KeySpec(".", if (prefs.showSubLabel) "!" else "", KeyType.FUNCTION, weight = 0.72f, longPressText = "!"),
                           KeySpec(resolveEnterLabel(), "", KeyType.ENTER, weight = 1.25f)
                       )
+                  }
+                  if (isTabletSplitActive()) {
+                      // 태블릿 양손 분할 모드: 양쪽 엄지 모두 스페이스바를 누를 수 있는 듀얼 스페이스바 배치
+                      val leftTwo = specs.take(2)
+                      val commaKey = specs[2]
+                      val spaceKey = specs[3]
+                      val dotKey = specs[4]
+                      val enterKey = specs[5]
+                      val dualSpecs = listOf(
+                          leftTwo[0],
+                          leftTwo[1],
+                          commaKey,
+                          spaceKey.copy(weight = 1.55f),
+                          spaceKey.copy(label = "간격", weight = 1.35f),
+                          dotKey,
+                          enterKey
+                      )
+                      return buildRow(dualSpecs, heightDp, rt, splitAfterIndex = 4)
                   }
                   return buildRow(specs, heightDp, rt)
               }
@@ -3122,7 +3387,7 @@ jobs:
                   val scroll = ScrollView(this).apply {
                       layoutParams = LinearLayout.LayoutParams(
                           LinearLayout.LayoutParams.MATCH_PARENT,
-                          dp(prefs.keyHeightDp * 3 + 22)
+                          dp(effectiveKeyHeightDp() * 3 + 20)
                       )
                   }
                   val listLayout = LinearLayout(this).apply {
@@ -3232,7 +3497,7 @@ jobs:
                   val scroll = ScrollView(this).apply {
                       layoutParams = LinearLayout.LayoutParams(
                           LinearLayout.LayoutParams.MATCH_PARENT,
-                          dp(prefs.keyHeightDp * 3 + 22)
+                          dp(effectiveKeyHeightDp() * 3 + 20)
                       )
                   }
                   val listLayout = LinearLayout(this).apply {
@@ -3324,7 +3589,7 @@ jobs:
                       orientation = LinearLayout.VERTICAL
                       layoutParams = LinearLayout.LayoutParams(
                           LinearLayout.LayoutParams.MATCH_PARENT,
-                          dp(prefs.keyHeightDp * 3 + 22)
+                          dp(effectiveKeyHeightDp() * 3 + 20)
                       )
                   }
 
@@ -3520,7 +3785,8 @@ jobs:
                   keys: List<KeySpec>,
                   heightDp: Int,
                   rt: ResolvedTheme,
-                  horizontalPaddingDp: Int = 0
+                  horizontalPaddingDp: Int = 0,
+                  splitAfterIndex: Int = -1
               ): LinearLayout {
                   return LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
@@ -3532,7 +3798,13 @@ jobs:
                       if (horizontalPaddingDp > 0) {
                           setPadding(dp(horizontalPaddingDp), 0, dp(horizontalPaddingDp), 0)
                       }
-                      for (spec in keys) {
+                      keys.forEachIndexed { index, spec ->
+                          if (splitAfterIndex > 0 && index == splitAfterIndex) {
+                              val gapSpacer = View(this@SimpleQwertyService).apply {
+                                  isClickable = false
+                              }
+                              addView(gapSpacer, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.35f))
+                          }
                           addView(createKeyView(spec, rt))
                       }
                   }
@@ -3639,7 +3911,18 @@ jobs:
                       val adx = abs(lastMoveX - downX)
                       val sd = spec.swipeDownChar
                       val su = spec.swipeUpChar
-                      if (currentMode == Mode.HANGUL && prefs.swipeDownTwin &&
+                      if (spec.type == KeyType.MODE_SYMBOL && dy <= -dp(16) && abs(dy) > adx) {
+                          // 좌하단 !#1/123 키를 위로 살짝 밀면 언제나 3x4 대형 숫자패드로 즉시 직행
+                          automata.finishComposing(currentInputConnection)
+                          shiftState = ShiftState.OFF
+                          currentMode = Mode.MANUAL_NUMPAD
+                          renderKeyboard()
+                      } else if (currentMode == Mode.MANUAL_NUMPAD && spec.label == "0" && dy <= -dp(16) && abs(dy) > adx) {
+                          // 숫자패드에서 '0'을 위로 밀면 천 단위 '000' 즉시 입력
+                          recordTypingSnapshotIfDue()
+                          commitDirectText("000")
+                          checkInlineCalculator()
+                      } else if (currentMode == Mode.HANGUL && prefs.swipeDownTwin &&
                           sd != null && dy >= dp(17) && dy > adx * 1.1f
                       ) {
                           recordTypingSnapshotIfDue()
@@ -3660,17 +3943,18 @@ jobs:
                       }
                   }
 
-                  val canLongPressToManualNumpad = (spec.type == KeyType.MODE_SYMBOL &&
+                  val canLongPressSymbolToggle = (spec.type == KeyType.MODE_SYMBOL &&
                       (currentMode == Mode.HANGUL || currentMode == Mode.ENGLISH))
 
                   val longPressRunnable = Runnable {
                       if (!forceCommitted) {
-                          if (canLongPressToManualNumpad) {
+                          if (canLongPressSymbolToggle) {
                               longPressed = true
                               triggerFeedback(container, kind = 1)
                               hidePreviewBubble()
                               automata.finishComposing(currentInputConnection)
-                              currentMode = Mode.MANUAL_NUMPAD
+                              val preferNumpadFirst = prefs.symStartNumpad || !prefs.showNumberRow
+                              currentMode = if (preferNumpadFirst) Mode.SYMBOL else Mode.MANUAL_NUMPAD
                               renderKeyboard()
                           } else if (spec.longPressText.isNotEmpty()) {
                               longPressed = true
@@ -3729,7 +4013,7 @@ jobs:
                                       handleShiftPressDown()
                                   }
                                   else -> {
-                                      if (spec.longPressText.isNotEmpty() || canLongPressToManualNumpad) {
+                                      if (spec.longPressText.isNotEmpty() || canLongPressSymbolToggle) {
                                           handler.postDelayed(longPressRunnable, 275L)
                                       }
                                       if (spec.type == KeyType.CONSONANT || spec.type == KeyType.VOWEL ||
@@ -3794,7 +4078,7 @@ jobs:
                                           v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                       }
                                   }
-                              } else if (abs(event.rawX - downX) > dp(44) || abs(event.rawY - downY) > dp(52)) {
+                              } else if (abs(event.rawX - downX) > dp(15) || abs(event.rawY - downY) > dp(15)) {
                                   handler.removeCallbacks(longPressRunnable)
                               }
                               true
@@ -3909,7 +4193,8 @@ jobs:
                       anchor.getLocationInWindow(anchorLoc)
                       frame.getLocationInWindow(frameLoc)
 
-                      val relX = anchorLoc[0] - frameLoc[0] + (anchor.width - dp(50)) / 2
+                      val maxRelX = (frame.width - dp(50)).coerceAtLeast(0)
+                      val relX = (anchorLoc[0] - frameLoc[0] + (anchor.width - dp(50)) / 2).coerceIn(0, maxRelX)
                       val relY = (anchorLoc[1] - frameLoc[1] - dp(56)).coerceAtLeast(0)
 
                       bubble.text = text
@@ -4077,7 +4362,13 @@ jobs:
                       KeyType.MODE_SYMBOL -> {
                           automata.finishComposing(ic)
                           shiftState = ShiftState.OFF
-                          currentMode = Mode.SYMBOL
+                          currentMode = if (currentMode == Mode.MANUAL_NUMPAD) {
+                              Mode.SYMBOL
+                          } else if (prefs.symStartNumpad || !prefs.showNumberRow) {
+                              Mode.MANUAL_NUMPAD
+                          } else {
+                              Mode.SYMBOL
+                          }
                           renderKeyboard()
                       }
                       KeyType.MODE_MANUAL_NUMPAD -> {
@@ -4339,6 +4630,8 @@ jobs:
           import android.Manifest
           import android.app.Activity
           import android.app.AlertDialog
+          import android.content.ClipData
+          import android.content.ClipboardManager
           import android.content.Context
           import android.content.Intent
           import android.content.pm.PackageManager
@@ -4743,14 +5036,27 @@ jobs:
                   sizeCard.addView(createSliderRow("키 세로 높이", "dp", 44, 68, prefs.keyHeightDp) { prefs.keyHeightDp = it })
                   sizeCard.addView(createSliderRow("글자 크기 비율", "%", 85, 125, prefs.fontScalePercent) { prefs.fontScalePercent = it })
                   sizeCard.addView(createSliderRow("하단 내비게이션 여백", "dp", 0, 36, prefs.bottomMarginDp) { prefs.bottomMarginDp = it })
+                  sizeCard.addView(createChoiceRow(
+                      title = "태블릿 대화면 레이아웃 모드 (태블릿에서 자동 적용)",
+                      options = listOf("양손 분할(추천)", "중앙 모음", "전체 폭 채움"),
+                      selectedIdx = prefs.tabletLayoutMode
+                  ) {
+                      prefs.tabletLayoutMode = it
+                      rebuildSettingsUI()
+                  })
                   contentRoot.addView(sizeCard)
 
                   val displayCard = createCard("자판 화면 구성 요소")
                   displayCard.addView(createSwitchRow(
                       title = "상단 숫자열(1~0) 항상 표시",
-                      desc = "꺼두더라도 좌하단 '!#1' 및 '123' 버튼으로 언제든 숫자를 입력할 수 있습니다.",
+                      desc = "꺼두면 자판이 슬림해지고 좌하단 버튼이 즉시 '123' 대형 숫자패드 버튼으로 동작합니다.",
                       checked = prefs.showNumberRow
                   ) { prefs.showNumberRow = it })
+                  displayCard.addView(createSwitchRow(
+                      title = "좌하단 버튼 터치 시 '123 대형 숫자패드' 먼저 열기",
+                      desc = "켜면 좌하단 버튼 첫 탭에 3×4 숫자·계산 패드가 먼저 열리고, '!#'을 누르면 기호판으로 전환됩니다.",
+                      checked = prefs.symStartNumpad
+                  ) { prefs.symStartNumpad = it })
                   displayCard.addView(createSwitchRow(
                       title = "상단 스마트 툴바 표시",
                       desc = "123·한↔영·漢字·실행취소·클립보드·상용구·이모지·커서편집 바 표시",
@@ -4914,9 +5220,28 @@ jobs:
                   }
                   contentRoot.addView(phraseCard)
 
+                  val syncCard = createCard("기기 간 설정 · 상용구 백업 및 동기화 (폰 ↔ 태블릿)")
+                  val syncDesc = TextView(this).apply {
+                      text = "현재 폰의 테마·크기·타건음·단축어·상용구를 코드 하나로 복사해 다른 휴대폰이나 태블릿에 그대로 복원할 수 있습니다."
+                      setTextColor(Color.parseColor("#9CA3AF"))
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                      setPadding(0, 0, 0, dp(10))
+                  }
+                  syncCard.addView(syncDesc)
+                  syncCard.addView(createActionBtn("현재 설정 · 상용구 백업 코드 클립보드 복사", "#4F5BD5") {
+                      val code = prefs.exportBackupCode()
+                      val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                      cm?.setPrimaryClip(ClipData.newPlainText("VegaProBackup", code))
+                      Toast.makeText(this, "백업 코드가 복사되었습니다. 다른 기기에서 붙여넣어 복원하세요!", Toast.LENGTH_SHORT).show()
+                  })
+                  syncCard.addView(createActionBtn("백업 코드 붙여넣어 즉시 복원하기", "#2563EB") {
+                      showBackupRestoreDialog()
+                  })
+                  contentRoot.addView(syncCard)
+
                   val resetCard = createCard("데이터 초기화 및 권한 안내")
                   val tipTv = TextView(this).apply {
-                      text = "• 안드로이드 13+ 직접 설치 APK에서 문자 권한이 비활성화되어 있으면 휴대폰 [설정 → 애플리케이션 → 베가 심플쿼티 Pro → 우측 상단(⋮) → 제한된 설정 허용]을 켜면 활성화됩니다."
+                      text = "• 안드로이드 13+ 직접 설치 APK에서 문자 권한이 비활성화되어 있으면 기기 [설정 → 애플리케이션 → 베가 심플쿼티 Pro → 우측 상단(⋮) → 제한된 설정 허용]을 켜면 활성화됩니다.\n• 태블릿 북커버·블루투스 키보드 연결 시에도 Shift+Space 한/영 전환 및 두벌식 타이핑이 자동 지원됩니다."
                       setTextColor(Color.parseColor("#9CA3AF"))
                       setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                       setPadding(0, 0, 0, dp(10))
@@ -4928,6 +5253,42 @@ jobs:
                       Toast.makeText(this, "설정이 기본값으로 초기화되었습니다.", Toast.LENGTH_SHORT).show()
                   })
                   contentRoot.addView(resetCard)
+              }
+
+              private fun showBackupRestoreDialog() {
+                  val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                  val clipTxt = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim() ?: ""
+                  val prefill = if (clipTxt.contains("VEGA_PRO_BACKUP:")) clipTxt else ""
+
+                  val box = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setBackgroundColor(Color.parseColor("#1E2025"))
+                      setPadding(dp(20), dp(16), dp(20), dp(8))
+                  }
+                  val codeInput = EditText(this).apply {
+                      hint = "VEGA_PRO_BACKUP:... 코드를 여기에 붙여넣으세요"
+                      setHintTextColor(Color.parseColor("#9CA3AF"))
+                      setTextColor(Color.parseColor("#F3F4F6"))
+                      setText(prefill)
+                      setMinLines(3)
+                      setMaxLines(5)
+                  }
+                  box.addView(codeInput)
+
+                  AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                      .setTitle("설정 · 상용구 백업 복원")
+                      .setView(box)
+                      .setPositiveButton("복원 적용") { _, _ ->
+                          val raw = codeInput.text?.toString() ?: ""
+                          if (prefs.importBackupCode(raw)) {
+                              rebuildSettingsUI()
+                              Toast.makeText(this, "설정과 상용구가 완벽히 복원되었습니다!", Toast.LENGTH_SHORT).show()
+                          } else {
+                              Toast.makeText(this, "올바른 백업 코드가 아닙니다.", Toast.LENGTH_SHORT).show()
+                          }
+                      }
+                      .setNegativeButton("취소", null)
+                      .show()
               }
 
               private fun showPhraseDialog(existing: PhraseItem?) {
@@ -5176,12 +5537,12 @@ jobs:
           if gh release view latest --repo "$REPO" >/dev/null 2>&1; then
             gh release upload latest VegaSimpleQwerty.apk --clobber --repo "$REPO"
             gh release edit latest --repo "$REPO" \
-              --title "베가 심플쿼티 Pro v4.2 APK (휴대폰에서 바로 다운로드)" \
+              --title "베가 심플쿼티 Pro v5.0 APK (휴대폰에서 바로 다운로드)" \
               --notes "아래 Assets에서 **VegaSimpleQwerty.apk**를 누르면 압축 해제 없이 휴대폰에 바로 설치·업데이트됩니다." || true
           else
             gh release create latest VegaSimpleQwerty.apk \
               --repo "$REPO" \
               --target "$SHA" \
-              --title "베가 심플쿼티 Pro v4.2 APK (휴대폰에서 바로 다운로드)" \
+              --title "베가 심플쿼티 Pro v5.0 APK (휴대폰에서 바로 다운로드)" \
               --notes "아래 Assets에서 **VegaSimpleQwerty.apk**를 누르면 압축 해제 없이 휴대폰에 바로 설치·업데이트됩니다."
           fi
